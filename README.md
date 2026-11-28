@@ -2,11 +2,9 @@
 
 This project is a data collection and visualization system for an electric race car using two ESP32s and a computer. Data is collected, logged, transmitted over radio, and visualized in real time.
 
-## Who Are We?
+### Learn more [about us](https://hhsevgp.org)
 
-The Harrisonburg High School Electric Vehicle Grand Prix team is a student-run racing team that builds an electric car and races it in an endurance race. As of 2025, we are a four-year-old team, and from the start, live data has been an important part of our race strategy.
-
-## Check out our data archive [here](https://github.com/HHS-EVGP/Data-Archive)!
+### Check out our [data archive](https://github.com/HHS-EVGP/Data-Archive)
 
 ## Building the System
 
@@ -45,7 +43,7 @@ Another ESP32 receives the message and passes it to a computer. The computer the
 
 ### Assembling the PCB
 
-Published PCB designs with instructions are coming soon. If you are interested in replicating our system, please contact a team member at [contact@hhsevgp.org](mailto:contact@hhsevgp.org).
+We have designed our own Printed Circuit Board to connect all the data collection modules on the car. You can find the design [here](https://github.com/HHS-EVGP/PCB-Designs), along with information about ordering the board and sourcing all its required components.
 
 ## Running the System
 
@@ -72,7 +70,7 @@ Additionally, you need to install Redis with apt:
 
 ### Starting the car
 
-After the PCB is assembled, everything is wired properly, and the ESP32 is programmed, the data system should just start up once powered.
+After the PCB is assembled, everything is wired properly, and both ESP32s are programmed, the data system should just start up once powered.
 
 The white light indicates power, the red light indicates an error, and the green light indicates a data point was logged.
 
@@ -91,11 +89,11 @@ Next you need to set up the Python environment.
     source pyenv/bin/activate
     pip install pyserial flask flask-sse redis gevent gunicorn
 
-At this point, if you are using Linux, you can simply run the startup script. Make sure that you specify your hotspot information (`IFACE`, `SSID`, and `PASSWRD`) in `BaseStation/wifiConfig.sh` and plug in the programmed receiver ESP32.
+At this point, if you are using Linux, you can simply run the startup script. Make sure that you specify your hotspot information (`IFACE`, `SSID`, and `PASSWRD`) in the script and plug in the programmed receiver ESP32.
 
     BaseStation/startup.sh
 
-The startup script runs `BaseStation/station.py`, which is used alongside the esp32 receiver. Alternativley, you can run `BaseStation/dummydata.py`, which sends plausible data to the frontend for testing.
+The startup script runs `BaseStation/station.py`, which is used alongside the esp32 receiver. Alternatively, you can run `BaseStation/dummydata.py`, which sends plausible data to the frontend for testing.
 
 Now the server should be running, and you can go to its IP address on **port 5000** in a web browser. Some example addresses include:
 
