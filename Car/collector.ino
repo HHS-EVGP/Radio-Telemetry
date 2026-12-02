@@ -17,8 +17,11 @@
 #include <esp_wifi.h>
 #include <Preferences.h>
 
-// Change this to REDCAR/BLUECAR to select car settings
+// Change this to REDCAR/BLUECAR to select car settings (if you're using Arduino IDE)
+// (PlatformIO sets it with build_flags in the car_blue/car_red environments)
+#if !defined(BLUECAR) && !defined(REDCAR)
 #define BLUECAR
+#endif
 
 #ifdef BLUECAR
 #define CAR_ID "blue_445"

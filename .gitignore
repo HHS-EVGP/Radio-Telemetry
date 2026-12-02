@@ -1,4 +1,6 @@
 .vscode/
+.pio/
+*.ino.cpp
 pyenv/
 dump.rdb
 raceInfo.pkl

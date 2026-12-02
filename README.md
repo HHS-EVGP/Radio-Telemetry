@@ -49,14 +49,57 @@ We have designed our own Printed Circuit Board to connect all the data collectio
 
 ### Software Requirements
 
-To program both ESP32s, you need the Arduino IDE with the following libraries:
+To program both ESP32s, you can use either [PlatformIO](https://platformio.org/) (advanced, but better) or Arduino IDE.
+
+#### Using PlatformIO
+
+[PlatformIO](https://docs.platformio.org/) builds the same Arduino sketches from the command line or VS Code. Libraries, the ESP32 core (Arduino-ESP32 3.3.13), and toolchains are downloaded automatically from what is listed in `platformio.ini`.
+
+1. Install the [PlatformIO IDE extension](https://marketplace.visualstudio.com/items?itemName=platformio.platformio-ide) for VS Code and open the repository folder. The extension installs PlatformIO Core into `~/.platformio`. To use PlatformIO without VS Code, run the [installer script](https://docs.platformio.org/en/latest/core/installation/methods/installer-script.html) instead (`python3 get-platformio.py`).
+2. To use `pio` in a terminal, add it to your `PATH` (for example in `~/.bashrc` on Linux):
+
+       export PATH="$PATH:$HOME/.platformio/penv/bin"
+
+3. On Linux, your user needs to be in the `dialout` group to access serial ports (`sudo usermod -aG dialout $USER`, then log out and back in).
+
+Each firmware has its own environment:
+
+| Environment | Sketch | Board |
+| --- | --- | --- |
+| `receiver` | `BaseStation/receiver.ino` | Base station ESP32 |
+| `car_blue` | `Car/collector.ino` (built with `-DBLUECAR`) | Blue car ESP32 |
+| `car_red` | `Car/collector.ino` (built with `-DREDCAR`) | Red car ESP32 |
+| `cadummy` | `Car/cadummy.ino` | Pro Micro that fakes the Cycle Analyst |
+
+Common commands, run from the repository root:
+
+    pio run -e receiver                         # build
+    pio run -e receiver -t upload               # build (only what changed), then flash
+    pio run                                     # build every enviroment
+
+Add `--upload-port /dev/ttyUSB#` when more than one board is plugged in.
+
+To read serial output, [`tio`](https://github.com/tio/tio) is a simple and effective tool.
+
+```
+tio /dev/ttyUSB#.
+```
+
+#### Using Arduino IDE
+
+> **Caution:** Arduino IDE requires that each sketch goes in its own folder, so be sure to sepearate the various .ino files under `Car/` before trying to open them
+
+Install the `esp32` board package by Espressif and the following libraries:
 - `7Semi-ADS1xx5`
 - `Adafruit 10DOF`
 - `Adafruit GPS Library`
 - `ArduinoJson`
 > Be sure to install all dependencies when prompted
 
-On the Base Station, create a Python virtual environment and install the following with pip:
+To pick the car, change `#define BLUECAR` to `#define REDCAR` in `Car/collector.ino`.
+
+#### On the Base Station
+Create a Python virtual environment and install the following with pip:
 - `pyserial`
 - `flask`
 - `flask-sse`
