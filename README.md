@@ -76,9 +76,9 @@ Each firmware has its own environment:
 
 Common commands, run from the repository root:
 
-    pio run -e receiver                         # build
-    pio run -e receiver -t upload               # build (only what changed), then flash
-    pio run                                     # build every environment (can take a long time)
+    pio run -e receiver                 # build
+    pio run -e receiver -t upload       # build (only what changed), then flash
+    pio run                             # build every environment (can take a long time)
 
 Add `--upload-port /dev/ttyUSB#` when more than one board is plugged in.
 
