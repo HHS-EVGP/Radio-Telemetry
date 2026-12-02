@@ -75,7 +75,7 @@ Common commands, run from the repository root:
 
     pio run -e receiver                         # build
     pio run -e receiver -t upload               # build (only what changed), then flash
-    pio run                                     # build every enviroment
+    pio run                                     # build every environment
 
 Add `--upload-port /dev/ttyUSB#` when more than one board is plugged in.
 
@@ -87,7 +87,7 @@ tio /dev/ttyUSB#.
 
 #### Using Arduino IDE
 
-> **Caution:** Arduino IDE requires that each sketch goes in its own folder, so be sure to sepearate the various .ino files under `Car/` before trying to open them
+> **Caution:** Arduino IDE requires that each sketch goes in its own folder, so be sure to separate the various .ino files under `Car/` before trying to open them
 
 Install the `esp32` board package by Espressif and the following libraries:
 - `7Semi-ADS1xx5`
