@@ -76,8 +76,8 @@ Each firmware has its own environment:
 
 Common commands, run from the repository root:
 
-    pio run -e receiver                 # build
-    pio run -e receiver -t upload       # build (only what changed), then flash
+    pio run -e receiver                 # build (only what changed)
+    pio run -e receiver -t upload       # build then flash
     pio run                             # build every environment (can take a long time)
 
 Add `--upload-port /dev/ttyUSB#` when more than one board is plugged in.
@@ -158,6 +158,6 @@ This system has only been tested on Linux Mint 22.3 (based on Ubuntu 24.04), but
 
 ## Acknowledgements
 
-Special thanks to GlobalEEE and all event sponsors.
+Special thanks to our sponsors, Harrisonburg City Public Schools, the Governor's STEM Academy, and all the hardworking organizers who make this competition possible!
 
 *This project is licensed under the MIT license.*
