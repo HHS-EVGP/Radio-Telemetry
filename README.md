@@ -69,13 +69,16 @@ Each firmware has its own environment:
 | `receiver` | `BaseStation/receiver.ino` | Base station ESP32 |
 | `car_blue` | `Car/collector.ino` (built with `-DBLUECAR`) | Blue car ESP32 |
 | `car_red` | `Car/collector.ino` (built with `-DREDCAR`) | Red car ESP32 |
-| `cadummy` | `Car/cadummy.ino` | Pro Micro that fakes the Cycle Analyst |
+| `cadummy` | `Car/helpers/cadummy.ino` | Pro Micro that fakes the Cycle Analyst |
+| `print_mac` | `Car/helpers/printMac.ino` | Any ESP32 (prints its MAC address) |
+| `test_radio_rx` | `Car/helpers/test_radio_rx.ino` | ESP32 receiving ESP-NOW test packets |
+| `test_radio_tx` | `Car/helpers/test_radio_tx.ino` | ESP32 sending ESP-NOW test packets |
 
 Common commands, run from the repository root:
 
     pio run -e receiver                         # build
     pio run -e receiver -t upload               # build (only what changed), then flash
-    pio run                                     # build every environment
+    pio run                                     # build every environment (can take a long time)
 
 Add `--upload-port /dev/ttyUSB#` when more than one board is plugged in.
 
