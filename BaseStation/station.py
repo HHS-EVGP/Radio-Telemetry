@@ -22,8 +22,23 @@ DATA_FIELDS = [
     "ambientTemp", "roll", "pitch", "heading", "altitude",
 ]
 
+# Receiver status for the dashboard, read by webserver.py and sent with the timing events
+# The key expires if station.py stops refreshing it, so the dashboard can tell it isn't running
+RECEIVER_STATUS_KEY = "receiver_status"
+STATUS_TTL = 5  # Seconds the status lasts without a refresh
+STATUS_INTERVAL = 1  # Seconds between refreshes
+ERROR_HOLD = 5  # Seconds an error stays on the dashboard after it last happened
+
+# Messages the receiver prints that are worth showing (it also prints boot logs when reset)
+RECEIVER_ERROR_WORDS = ("error", "fail", "wrong")
+
 # Connect to Redis
 redis_client = redis.Redis(host='localhost', port=6379, db=0)
+
+# Latest receiver error and when it happened
+receiver_error = None
+receiver_error_at = 0.0
+status_published_at = 0.0
 
 
 def setup_table(table, con):
@@ -83,6 +98,36 @@ def publish_telemetry(data):
     }))
 
 
+def publish_receiver_status():
+    global status_published_at
+    error = receiver_error if time.time() - receiver_error_at < ERROR_HOLD else None
+    try:
+        redis_client.set(RECEIVER_STATUS_KEY, json.dumps({"error": error}), ex=STATUS_TTL)
+    except redis.RedisError as e:
+        print("Error publishing receiver status:", e)
+    status_published_at = time.time()
+
+
+def refresh_receiver_status():
+    # Called often from the read loop, so only publish every STATUS_INTERVAL
+    if time.time() - status_published_at >= STATUS_INTERVAL:
+        publish_receiver_status()
+
+
+def set_receiver_error(message):
+    # Show an error on the dashboard right away, it clears ERROR_HOLD seconds after it stops happening
+    global receiver_error, receiver_error_at
+    receiver_error = message
+    receiver_error_at = time.time()
+    publish_receiver_status()
+
+
+def clear_receiver_error():
+    global receiver_error
+    receiver_error = None
+    publish_receiver_status()
+
+
 def insert_data(table, data, con):
     columns = ["timestamp"] + DATA_FIELDS
     values = [data.get(column) for column in columns]
@@ -98,14 +143,19 @@ def insert_data(table, data, con):
 def connect_serial():
     # Keep trying until we find the receiver esp32 (by its USB to UART bridge chip)
     while True:
+        error = "Receiver not connected"
         try:
             for port in serial.tools.list_ports.comports():
                 if "CP210" in port.description or "CH340" in port.description:
                     print("Connecting to", port.device)
-                    return serial.Serial(port.device, 115200, timeout=1)
+                    ser = serial.Serial(port.device, 115200, timeout=1)
+                    clear_receiver_error()
+                    return ser
         except Exception as e:
             print("Error establishing serial connection:", e)
+            error = f"Can't open receiver: {e}"
 
+        set_receiver_error(error)
         time.sleep(1)
 
 
@@ -143,11 +193,13 @@ def main():
     # Constantly read and process the serial connection
     serial_errors = 0
     while True:
+        refresh_receiver_status()
         try:
             line = ser.readline().decode(errors='ignore').strip()
             serial_errors = 0
         except Exception as e:
             print("Serial read error:", e)
+            set_receiver_error(f"Receiver serial error: {e}")
 
             # Reconnect after several errors in a row (e.g. the receiver was unplugged)
             serial_errors += 1
@@ -169,13 +221,18 @@ def main():
 
         print(line)
 
-        # Skip non JSON lines, like error messages from the receiver
+        # Non JSON lines are messages from the receiver. Errors are shown on the dashboard
         if not line.startswith("{"):
+            if any(word in line.lower() for word in RECEIVER_ERROR_WORDS):
+                set_receiver_error(f"Receiver: {line}")
             continue
 
         try:
             handle_line(line, con)
-        except (ValueError, KeyError, TypeError, sqlite3.Error) as e:
+        except (ValueError, KeyError, TypeError) as e:
+            print("Bad packet:", e)
+            set_receiver_error(f"Bad packet from receiver: {e}")
+        except sqlite3.Error as e:
             print("Data store error:", e)
 
 

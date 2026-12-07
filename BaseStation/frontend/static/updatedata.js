@@ -5,12 +5,23 @@ let eventSource = null;
 // Function to update the page when new data comes
 function updateDashboard(data, carId) {
   // Hide server warning since we got a live event
-  const serverWarn = document.getElementById("serverWarn");
-  if (serverWarn) serverWarn.style.display = "none";
+  showServerWarn(false);
 
   const car = carState(carId);
-  car.lastPacket = data;
   car.lastReceived = Date.now();
+  blinkLiveDot(carId);
+
+  // The car sends its newest packet first and fills in the ones it couldn't deliver
+  // afterwards. Those go into the history, the readings stay on the newest packet
+  if (isLatePacket(car, data)) {
+    const crossedAt = autoLapCrossing(carId, updateMetrics(carId, data, true));
+    if (crossedAt !== undefined) autoLap(carId, crossedAt);
+    renderMetrics(carId);
+    updateLiveStatus();
+    drawMap(carId);
+    return;
+  }
+  car.lastPacket = data;
 
   // Set the content of each element
   for (const [field, decimals] of Object.entries(NUMERIC_FIELDS)) {
@@ -31,24 +42,62 @@ function updateDashboard(data, carId) {
   else setPill(carId + "fix", "No GPS fix", "red");
 
   updateGauges(carId, data);
-  updateMetrics(carId, data);
-  if (crossedAutoLapLine(carId)) autoLap(carId);
+  const crossedAt = autoLapCrossing(carId, updateMetrics(carId, data));
+  if (crossedAt !== undefined) autoLap(carId, crossedAt);
   renderMetrics(carId);
   updateLiveStatus();
   drawMap(carId);
 }
 
+// The live pill holds the blinking dot, so only its text span is replaced
+function setLivePill(carId, text, tone) {
+  setText(carId + "liveText", text);
+  setTone(document.getElementById(carId + "live"), PILL_TONES, tone);
+}
+
+function blinkLiveDot(carId) {
+  const dot = document.getElementById(carId + "liveDot");
+  if (!dot) return;
+  dot.classList.remove("blink");
+  void dot.offsetWidth; // Reading the layout restarts the animation if it's still running
+  dot.classList.add("blink");
+}
+
 function updateLiveStatus() {
   for (const [carId, car] of Object.entries(cars)) {
     if (car.lastReceived == null) {
-      setPill(carId + "live", "No data", "gray");
+      setLivePill(carId, "No data", "gray");
       continue;
     }
     const age = (Date.now() - car.lastReceived) / 1000;
-    if (age < STALE_SECONDS) setPill(carId + "live", "Live", "green");
-    else if (age < OFFLINE_SECONDS) setPill(carId + "live", `Stale ${Math.round(age)}s`, "amber");
-    else setPill(carId + "live", "Offline", "red");
+    if (age < STALE_SECONDS) setLivePill(carId, "Live", "green");
+    else if (age < OFFLINE_SECONDS) setLivePill(carId, `Stale ${Math.round(age)}s`, "amber");
+    else setLivePill(carId, "Offline", "red");
   }
+}
+
+
+//// Warnings in the top bar ////
+function showServerWarn(show) {
+  const serverWarn = document.getElementById("serverWarn");
+  if (serverWarn) serverWarn.hidden = !show;
+  // The receiver status comes through the server, so it's unknown while the server is offline
+  if (show) showReceiverWarn(null);
+}
+
+function showReceiverWarn(message) {
+  const receiverWarn = document.getElementById("receiverWarn");
+  if (!receiverWarn) return;
+  receiverWarn.hidden = message == null;
+  receiverWarn.title = message ?? "";
+  setText("receiverWarnText", message);
+}
+
+// status is {error: message or null} from station.py, or null if station.py isn't running
+function updateReceiverStatus(status) {
+  if (status == null) showReceiverWarn("Receiver program (station.py) isn't running");
+  else if (status.error) showReceiverWarn(status.error);
+  else showReceiverWarn(null);
 }
 
 
@@ -61,6 +110,7 @@ const STATUS_TONES = { "Running": "green", "Paused": "amber", "Finished": "gray"
 function updateTiming(data) {
   // Server time
   setText("sysTime", data.sysTime);
+  updateReceiverStatus(data.receiver);
 
   // A different race started (or the page just opened)
   if ((data.raceStartedAt ?? null) !== race.startedAt) {
@@ -96,7 +146,7 @@ function updateTiming(data) {
     setText(carId + "lastLapTime", car.lastLapTime);
     setText(carId + "paceLastLap", car.lastLapTime);
     setText(carId + "fastestLapTime", car.fastestLapTime);
-    updateLaps(carId, car.laps);
+    updateLaps(carId, car.laps, car.lastLapAt);
   }
 }
 
@@ -185,16 +235,18 @@ function racePauseResume() {
   sendCommand(raceStatus === "Paused" ? "/race/resume" : "/race/pause");
 }
 
-// Returns true if the lap change succeeded
-async function changeLap(carId, delta, quiet = false) {
-  const ok = await sendCommand(`/laps/${carId}/${delta}`, quiet);
+// Returns true if the lap change succeeded. timestamp is the car time of the lap, or null for now
+async function changeLap(carId, delta, quiet = false, timestamp = null) {
+  const query = Number.isFinite(timestamp) ? `?timestamp=${timestamp}` : "";
+  const ok = await sendCommand(`/laps/${carId}/${delta}${query}`, quiet);
   if (ok && delta === "plus") playLapSound();
   return ok;
 }
 
 // The car crossed its auto lap line. Quiet, because another dashboard may have marked the same crossing
-async function autoLap(carId) {
-  if (await changeLap(carId, "plus", true)) flashLapButton(carId);
+// The crossing's car timestamp is sent so a late packet (filled in after a blackout) marks the lap when it happened
+async function autoLap(carId, timestamp) {
+  if (await changeLap(carId, "plus", true, timestamp)) flashLapButton(carId);
 }
 
 
@@ -217,8 +269,7 @@ function connectSSE() {
 
   // Hide the server warning if we establish a connection
   eventSource.onopen = function () {
-    const serverWarn = document.getElementById("serverWarn");
-    if (serverWarn) serverWarn.style.display = "none";
+    showServerWarn(false);
   };
 
   // Update the dashboard when we get telemetry data
@@ -243,8 +294,7 @@ function connectSSE() {
 
   // Show the server warning if we lose the connection
   eventSource.onerror = function (err) {
-    const serverWarn = document.getElementById("serverWarn");
-    if (serverWarn) serverWarn.style.display = "block";
+    showServerWarn(true);
   };
 }
 
@@ -280,6 +330,7 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   });
   Object.keys(cars).forEach(setupAutoLapDragging);
+  Object.keys(cars).forEach(setupMapHover);
 
   window.addEventListener("resize", drawAllMaps);
   setInterval(updateLiveStatus, 1000);

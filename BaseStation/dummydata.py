@@ -2,7 +2,7 @@ import time
 import math
 import random
 
-from station import CARS, publish_telemetry
+from station import CARS, publish_telemetry, refresh_receiver_status
 
 # Sends fake but plausible telemetry for each car driving laps of an oval track
 # Data is only published to the dashboard, nothing is saved to the database
@@ -82,6 +82,8 @@ def step(car_id, car, dt):
 def main():
     cars = {car_id: new_car() for car_id in CARS}
     while True:
+        # Report a healthy receiver, so the dashboard doesn't warn that station.py isn't running
+        refresh_receiver_status()
         for car_id, car in cars.items():
             publish_telemetry(step(car_id, car, 1 / RATE))
         time.sleep(1 / RATE)

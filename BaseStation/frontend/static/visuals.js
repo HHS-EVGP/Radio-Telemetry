@@ -238,6 +238,7 @@ function drawMap(carId) {
     ctx.textAlign = "center";
     const message = car.mapMode === "live" ? "Waiting for a GPS fix" : "No lap recorded yet";
     ctx.fillText(message, width / 2, height / 2);
+    drawMapHover(carId, ctx, points);
     return;
   }
 
@@ -279,23 +280,55 @@ function drawMap(carId) {
 
   if (car.autoLap.enabled && car.autoLap.line) drawAutoLapLine(ctx, car.autoLap.line.map(([x, y]) => toCanvas(x, y)));
 
-  if (car.mapMode !== "live") return;
-
-  // Show where both cars are, with this car on top
-  const carIds = Object.keys(cars).filter((id) => id !== carId).concat(carId);
-  for (const id of carIds) {
-    const position = carState(id).trail.at(-1);
-    if (!position) continue;
-    const [cx, cy] = toCanvas(position[0], position[1]);
-    // Each car's map sits inside its accent class, which sets --car
-    ctx.fillStyle = getComputedStyle(document.getElementById(id + "map") ?? canvas).getPropertyValue("--car");
-    ctx.strokeStyle = id === carId ? "white" : cssVar("--chart-grid");
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.arc(cx, cy, id === carId ? 7 : 5, 0, 2 * Math.PI);
-    ctx.fill();
-    ctx.stroke();
+  if (car.mapMode === "live") {
+    // Show where both cars are, with this car on top
+    const carIds = Object.keys(cars).filter((id) => id !== carId).concat(carId);
+    for (const id of carIds) {
+      const position = carState(id).trail.at(-1);
+      if (!position) continue;
+      const [cx, cy] = toCanvas(position[0], position[1]);
+      // Each car's map sits inside its accent class, which sets --car
+      ctx.fillStyle = getComputedStyle(document.getElementById(id + "map") ?? canvas).getPropertyValue("--car");
+      ctx.strokeStyle = id === carId ? "white" : cssVar("--chart-grid");
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(cx, cy, id === carId ? 7 : 5, 0, 2 * Math.PI);
+      ctx.fill();
+      ctx.stroke();
+    }
   }
+
+  drawMapHover(carId, ctx, points);
+}
+
+// Ring the hovered point and move the tooltip to it. The live trail drops old points,
+// so the tooltip goes away if its point is no longer on the map
+function drawMapHover(carId, ctx, points) {
+  const car = carState(carId);
+  const tip = document.getElementById(carId + "mapTip");
+  if (!car.mapHover || !car.mapView || !points.includes(car.mapHover)) {
+    car.mapHover = null;
+    if (tip) tip.hidden = true;
+    return;
+  }
+
+  const [cx, cy] = car.mapView.toCanvas(car.mapHover[0], car.mapHover[1]);
+  ctx.fillStyle = currentColor(car.mapHover[2]);
+  ctx.strokeStyle = cssVar("--chart-text");
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 6, 0, 2 * Math.PI);
+  ctx.fill();
+  ctx.stroke();
+
+  if (!tip) return;
+  tip.hidden = false;
+  // Above the point, or below it near the top. Kept inside the map sideways
+  const gap = 12;
+  const left = clamp(cx - tip.offsetWidth / 2, 4, car.mapView.width - tip.offsetWidth - 4);
+  const top = cy - tip.offsetHeight - gap >= 0 ? cy - tip.offsetHeight - gap : cy + gap;
+  tip.style.left = left + "px";
+  tip.style.top = top + "px";
 }
 
 function drawAllMaps() {
@@ -304,6 +337,7 @@ function drawAllMaps() {
 
 function setMapMode(carId, mode) {
   carState(carId).mapMode = mode;
+  carState(carId).mapHover = null;
   document.querySelectorAll(`[data-car="${carId}"][data-map-mode]`).forEach((button) => {
     button.setAttribute("aria-pressed", String(button.dataset.mapMode === mode));
   });
@@ -429,6 +463,57 @@ function setupAutoLapDragging(carId) {
     if (autoLapLineHit(carId, [touch.clientX - rect.left, touch.clientY - rect.top]) != null) event.preventDefault();
   }, { passive: false });
 }
+
+//// Map tooltip ////
+const MAP_HOVER_RADIUS = 16; // px, how close the pointer has to be to a point to show it
+
+function mapTipHtml(point) {
+  const [, , amps, mph] = point;
+  const swatch = `<span class="inline-block size-2 rounded-full" style="background: ${currentColor(amps)}"></span>`;
+  return `<div class="flex items-center gap-1.5">${swatch}<b>${amps.toFixed(1)}</b><span class="unit">A</span></div>` +
+    `<div><b>${mph != null ? mph.toFixed(1) : "—"}</b><span class="unit">mph</span></div>`;
+}
+
+// Show the current and speed of the map point nearest the pointer
+function setupMapHover(carId) {
+  const canvas = document.getElementById(carId + "map");
+  const tip = document.getElementById(carId + "mapTip");
+  if (!canvas || !tip) return;
+  const car = carState(carId);
+
+  const hover = (event) => {
+    const rect = canvas.getBoundingClientRect();
+    const point = [event.clientX - rect.left, event.clientY - rect.top];
+    let nearest = null;
+    // Not while the auto lap line is dragged or under the pointer, the line's cursor shows instead
+    if (car.mapView && !car.mapDrag && autoLapLineHit(carId, point) == null) {
+      let best = MAP_HOVER_RADIUS;
+      for (const mapPoint of mapPoints(car)) {
+        const [cx, cy] = car.mapView.toCanvas(mapPoint[0], mapPoint[1]);
+        const distance = Math.hypot(cx - point[0], cy - point[1]);
+        if (distance <= best) {
+          best = distance;
+          nearest = mapPoint;
+        }
+      }
+    }
+    if (nearest === car.mapHover) return;
+    car.mapHover = nearest;
+    if (nearest) tip.innerHTML = mapTipHtml(nearest);
+    drawMap(carId);
+  };
+
+  canvas.addEventListener("pointermove", hover);
+  // Touch screens don't hover, so a tap shows the point instead
+  canvas.addEventListener("pointerdown", hover);
+  canvas.addEventListener("pointerleave", (event) => {
+    // A touch pointer leaves as soon as the finger lifts, so its tooltip stays until the next tap
+    if (event.pointerType === "touch" || !car.mapHover) return;
+    car.mapHover = null;
+    drawMap(carId);
+  });
+}
+
 
 // Turn auto lapping on or off for a car. The manual lap buttons stay visible but are disabled while it's on
 function setAutoLap(carId, enabled) {

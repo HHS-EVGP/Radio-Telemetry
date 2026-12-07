@@ -157,6 +157,24 @@ TelemetryPacket carData;
 // Information needed to talk to the receiver
 esp_now_peer_info_t peerInfo;
 
+// Packet backlog
+const int backlogSize = 450;          // At 5 messages a second, this will cover 1.5 minutes of blackout
+TelemetryPacket backlog[backlogSize]; // Creates an array of telemetry packtets. Memory is reserved at compile time
+int backlogStart = 0;                 // Index of the oldest packet
+int backlogCount = 0;
+
+// Only loop() touches the backlog. Every packet goes in the end of it, and the newest
+// packet is sent from its slot and only removed once its delivery is confirmed, so the
+// live data goes first and the older packets fill in afterwards.
+// Only one packet is sent at a time, so the delivery report is always for that packet
+bool sendInFlight = false;    // Waiting for the delivery report of a packet
+int inFlightPosition = 0;     // Where the packet being sent is, counted from the oldest packet
+bool inFlightDropped = false; // The packet being sent was dropped to make room
+
+// onDataSent() runs on the WiFi task, so it only sets these flags for loop() to read
+volatile bool sendReported = false;
+volatile bool sendSucceeded = false;
+
 // Helper functions
 void fatalError(String message)
 {
@@ -627,9 +645,70 @@ void writeData()
   }
 }
 
+// Add a packet to the end of the backlog, dropping the oldest packet if it's full
+void queuePacket(const TelemetryPacket &packet)
+{
+  if (backlogCount >= backlogSize)
+  {
+    backlogStart = (backlogStart + 1) % backlogSize;
+    backlogCount--;
+
+    // Every packet is now one position closer to the start. If the dropped packet
+    // is the one being sent, its delivery report must not remove another packet
+    if (sendInFlight && !inFlightDropped)
+    {
+      if (inFlightPosition == 0)
+      {
+        inFlightDropped = true;
+      }
+      else
+      {
+        inFlightPosition--;
+      }
+    }
+
+    Serial.println("Transmit backlog full, dropped oldest packet");
+  }
+  backlog[(backlogStart + backlogCount) % backlogSize] = packet;
+  backlogCount++;
+}
+
+// Runs on the WiFi task, so it only records the result for checkDelivery()
 void onDataSent(const uint8_t *macAddr, esp_now_send_status_t status)
 {
-  Serial.println(status == ESP_NOW_SEND_SUCCESS ? "Delivery Success" : "Delivery Fail");
+  sendSucceeded = (status == ESP_NOW_SEND_SUCCESS);
+  sendReported = true;
+}
+
+// Handle the delivery report of the packet being sent, if it has come in
+void checkDelivery()
+{
+  if (!sendInFlight || !sendReported)
+  {
+    return;
+  }
+
+  if (sendSucceeded)
+  {
+    // Delivered, so remove it from the backlog (unless it was already dropped)
+    if (!inFlightDropped)
+    {
+      // Close the gap by moving back any packets that were added while it was sending
+      for (int i = inFlightPosition; i < backlogCount - 1; i++)
+      {
+        backlog[(backlogStart + i) % backlogSize] = backlog[(backlogStart + i + 1) % backlogSize];
+      }
+      backlogCount--;
+    }
+    Serial.println("Delivery Success");
+  }
+  else
+  {
+    // Not received, it stays in the backlog to be sent again
+    Serial.printf("Delivery Fail, %d packets waiting\n", backlogCount);
+  }
+
+  sendInFlight = false;
 }
 
 void initRF()
@@ -675,22 +754,31 @@ void initRF()
   }
 }
 
+// Send the newest packet in the backlog, unless one is already being sent
 void transmitData()
 {
-  // Send it!
+  if (sendInFlight || backlogCount == 0)
+  {
+    return;
+  }
+
+  // Set the flags first, the delivery report can come in at any time after the send
+  sendReported = false;
+  inFlightDropped = false;
+  inFlightPosition = backlogCount - 1;
+  sendInFlight = true;
+
+  // Send it! (esp_now_send() makes its own copy of the packet)
   digitalWrite(dataLight, HIGH);
-  esp_err_t result = esp_now_send(broadcastAddress, (uint8_t *)&carData, sizeof(carData));
+  esp_err_t result = esp_now_send(broadcastAddress, (uint8_t *)&backlog[(backlogStart + inFlightPosition) % backlogSize], sizeof(TelemetryPacket));
   digitalWrite(dataLight, LOW);
 
   if (result != ESP_OK)
   {
+    // No delivery report is coming, it stays in the backlog to be sent again
+    sendInFlight = false;
     warning("Error transmitting data");
   }
-}
-
-void OnDataSent(const uint8_t *mac_addr, esp_now_send_status_t status)
-{
-  Serial.println(status == ESP_NOW_SEND_SUCCESS ? "Delivery Success" : "Delivery Fail");
 }
 
 void setup()
@@ -735,6 +823,9 @@ void setup()
     caSerial.read();
   while (Serial2.available())
     Serial2.read();
+
+  // Memory check to see how big backlogSize can be
+  Serial.printf("Free heap: %u bytes, largest block: %u bytes\n", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
 }
 
 void loop()
@@ -743,6 +834,9 @@ void loop()
   // Each loop reads incoming characters until both have a complete message
   readCA();
   char c = gps.read();
+
+  // Remove the last packet from the backlog if it was delivered
+  checkDelivery();
 
   // Log gps message if needed
   if (uartDebug && c)
@@ -759,6 +853,9 @@ void loop()
       warning("Over 1 second since last full UART!");
       uartWarnTimer = millis(); // Reset the uart warning timer
     }
+
+    // While idle, send the next packet from the backlog (if the last send has been reported)
+    transmitData();
     return;
   }
 
@@ -781,5 +878,6 @@ void loop()
 
   // Transmit and write data
   writeData();
+  queuePacket(carData);
   transmitData();
 }

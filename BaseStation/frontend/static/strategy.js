@@ -12,14 +12,33 @@ function raceSecondsNow() {
   return race.seconds + (performance.now() - race.receivedAt) / 1000;
 }
 
+// The car sends its newest packet first and fills in the ones it couldn't deliver afterwards.
+// Only the car's timestamps are compared, so the car and base station clocks don't need to agree.
+// The newest packet is live, and a late packet is placed by how far it is behind the newest one
+
+// True when a packet was recorded before the one on display. Late packets fill in the
+// history (pace, map, laps), but the live readings always come from the newest packet
+function isLatePacket(car, data) {
+  const behind = toNum(car.lastPacket?.timestamp) - toNum(data.timestamp);
+  return behind > 0 && behind < LATE_PACKET_MAX;
+}
+
+// Race time at a car timestamp, measured back from the newest packet
+function raceSecondsAt(car, timestamp) {
+  const behind = toNum(car.lastPacket?.timestamp) - toNum(timestamp);
+  if (car.dataT == null || !Number.isFinite(behind)) return car.dataT;
+  return Math.max(0, car.dataT - behind);
+}
+
 
 //// Per car state for the pace and energy metrics ////
 const cars = {};
 
 function newCarState() {
   return {
-    lastPacket: null,
+    lastPacket: null, // The newest packet (by car time), the one on display
     lastReceived: null, // Last time we got a packet
+    dataT: null, // Race time the newest packet was recorded, the "now" for the metrics
     wh: null, // Wh used, from the car
     ampHrs: null,
     distance: null, // Miles, from the car
@@ -28,14 +47,15 @@ function newCarState() {
     laps: [], // Completed laps
     lap: null, // The lap in progress
     lapCount: null,
-    track: [], // [x, y] GPS points for the map outline
-    trail: [], // [x, y, current] most recent GPS points
+    track: [], // [x, y, timestamp] GPS points for the map outline, in time order
+    trail: [], // [x, y, current, speed, timestamp] most recent GPS points, in time order
     mapMode: "live",
+    mapHover: null, // The map point under the pointer, shown in the map tooltip
     mapView: null, // How the map fits GPS meters to canvas pixels, from drawMap
     mapDrag: null, // The auto lap line drag in progress
-    // line is two [x, y] GPS points, checked is the last trail point tested against it,
-    // and triggeredAt is the race time of the last lap this page marked from the line
-    autoLap: { enabled: false, line: null, checked: null, triggeredAt: null },
+    // line is two [x, y] GPS points, and triggeredAt is the race time of the last lap
+    // this page marked from the line
+    autoLap: { enabled: false, line: null, triggeredAt: null },
   };
 }
 
@@ -81,6 +101,7 @@ function resetMetrics(startedAt) {
     Object.assign(car, Object.fromEntries(SAVED_TEMPLATE.map((key) => [key, fresh[key]])));
     car.batt.lowCount = 0;
     car.autoLap.triggeredAt = null;
+    car.dataT = null;
 
     const savedCar = saved?.startedAt === startedAt ? saved.cars?.[carId] : null;
     if (savedCar) {
@@ -92,10 +113,23 @@ function resetMetrics(startedAt) {
   }
 }
 
-function allowedPower(car, t) {
-  if (car.wh == null || t == null) return null;
+function allowedPower(wh, t) {
+  if (wh == null || t == null) return null;
   const remaining = Math.max(30, RACE_SECONDS - t);
-  return Math.max(0, BUDGET_WH - car.wh) / remaining * 3600; // Allowed power stops at 0 so that it does not grow after it is all used
+  return Math.max(0, BUDGET_WH - wh) / remaining * 3600; // Allowed power stops at 0 so that it does not grow after it is all used
+}
+
+// The car's energy and distance totals at race time t, from the recent history. A lap mark
+// can be for a time before the newest data (an auto lap from a backlog burst), so this finds
+// the totals at the lap mark instead of using the latest ones
+function totalsAt(car, t) {
+  let entry = car.recent[0];
+  if (!entry) return { wh: car.wh, distance: car.distance };
+  for (const next of car.recent) {
+    if (next.t > t) break;
+    entry = next;
+  }
+  return { wh: entry.wh, distance: entry.distance };
 }
 
 // Lap speed that would use exactly this much power on average
@@ -148,11 +182,12 @@ function batteryStatus(batt) {
 }
 
 function startLap(car, t, complete) {
+  const start = totalsAt(car, t);
   return {
     startT: t,
-    startWh: car.wh,
-    startDistance: car.distance,
-    powerAllowed: allowedPower(car, t),
+    startWh: start.wh,
+    startDistance: start.distance,
+    powerAllowed: allowedPower(start.wh, t),
     currents: [],
     points: [],
     complete,
@@ -162,8 +197,9 @@ function startLap(car, t, complete) {
 function finishLap(car, t) {
   const lap = car.lap;
   const seconds = t - lap.startT;
-  const wh = lap.startWh != null && car.wh != null ? car.wh - lap.startWh : null;
-  const miles = lap.startDistance != null && car.distance != null ? car.distance - lap.startDistance : null;
+  const end = totalsAt(car, t);
+  const wh = lap.startWh != null && end.wh != null ? end.wh - lap.startWh : null;
+  const miles = lap.startDistance != null && end.distance != null ? end.distance - lap.startDistance : null;
   car.laps.push({
     number: car.lapCount + 1,
     startT: lap.startT,
@@ -205,11 +241,13 @@ function lapMiles(car) {
   return miles.length ? miles[Math.floor(miles.length / 2)] : null; // Return the middle one
 }
 
-// Follow the lap count from the timing events
-function updateLaps(carId, laps) {
+// Follow the lap count from the timing events. lastLapAt is the race time of the latest lap
+// mark, which can be earlier than now if an auto lap came from a late (backlog) packet
+function updateLaps(carId, laps, lastLapAt) {
   if (laps == null) return;
   const car = carState(carId);
   const t = raceSecondsNow() ?? 0;
+  const markT = lastLapAt ?? t;
 
   if (car.lapCount == null || car.lap == null) {
     // Only a lap watched from its start has trustworthy totals
@@ -222,8 +260,13 @@ function updateLaps(carId, laps) {
 
   if (laps === car.lapCount + 1) {
     // Lap+: the normal case
-    finishLap(car, t);
-    car.lap = startLap(car, t, true);
+    // The mark can be earlier than the newest data, so map points after it go to the new lap
+    const points = car.lap.points;
+    const split = points.findIndex((point) => raceSecondsAt(car, point[4]) > markT);
+    const pointsAfter = split < 0 ? [] : points.splice(split);
+    finishLap(car, markT);
+    car.lap = startLap(car, markT, true);
+    car.lap.points = pointsAfter;
   } else if (laps === car.lapCount - 1 && car.laps.length && car.laps.at(-1).number === car.lapCount) {
     // Lap- undoes the last lap mark, so join that lap back onto the current one
     // (only if this page saw that lap finish, otherwise fall through to the else below)
@@ -239,7 +282,7 @@ function updateLaps(carId, laps) {
     };
   } else {
     // The count jumped (missed events or several corrections), so the lap totals can't be trusted
-    car.lap = startLap(car, t, false);
+    car.lap = startLap(car, markT, false);
   }
 
   car.lapCount = laps;
@@ -286,29 +329,40 @@ function loadAutoLap() {
   }
 }
 
-// True when the car's newest GPS step crossed its auto lap line and a lap should be marked
-function crossedAutoLapLine(carId) {
+// Check the GPS steps into and out of a new track point (from updateMetrics) against the car's
+// auto lap line. A late packet's point lands between two older ones, so either step can be new.
+// Returns the car timestamp of the crossing if a lap should be marked, otherwise undefined
+function autoLapCrossing(carId, trackPoint) {
   const car = carState(carId);
   const auto = car.autoLap;
-  const to = car.trail.at(-1);
-  const from = car.trail.at(-2);
-  // Only test each GPS point once, packets without a fix don't add one
-  if (!to || to === auto.checked) return false;
-  auto.checked = to;
+  if (!trackPoint || !auto.enabled || !auto.line || race.status !== "Running" || car.dataT == null) return undefined;
 
-  const t = raceSecondsNow();
-  if (!auto.enabled || !auto.line || !from || race.status !== "Running" || t == null) return false;
-  if (!segmentsCross(from, to, auto.line[0], auto.line[1])) return false;
+  const index = car.track.lastIndexOf(trackPoint);
+  if (index < 0) return undefined;
+  for (const [from, to] of [[car.track[index - 1], trackPoint], [trackPoint, car.track[index + 1]]]) {
+    if (!from || !to) continue;
+    // A step across a gap in the data (a blackout that hasn't been filled in yet) cuts
+    // across the track, so it can't show where the car went
+    if (to[2] - from[2] > AUTO_LAP_MAX_GAP) continue;
+    if (!segmentsCross(from, to, auto.line[0], auto.line[1])) continue;
 
-  const lastMark = Math.max(car.lap?.startT ?? 0, auto.triggeredAt ?? 0);
-  if (t - lastMark < AUTO_LAP_MIN_SECONDS) return false;
-  auto.triggeredAt = t;
-  return true;
+    const t = raceSecondsAt(car, to[2]); // When the point after the line was recorded
+    const lastMark = Math.max(car.lap?.startT ?? 0, auto.triggeredAt ?? 0);
+    if (t - lastMark < AUTO_LAP_MIN_SECONDS) continue;
+    auto.triggeredAt = t;
+    return to[2];
+  }
+  return undefined;
 }
 
-function updateMetrics(carId, data) {
+// Add a packet to the car's history. late is true for a packet older than the one on display,
+// which only fills in the history. Returns the packet's point in car.track, or null without a GPS fix
+function updateMetrics(carId, data, late = false) {
   const car = carState(carId);
-  const t = raceSecondsNow();
+  const timestamp = toNum(data.timestamp);
+  const pointTime = Number.isFinite(timestamp) ? timestamp : null;
+  // Race time the packet was recorded (raceSecondsAt measures back from the newest packet)
+  const t = late ? raceSecondsAt(car, timestamp) : raceSecondsNow();
   // Race time stops while paused, so only collect history while the race is running
   const running = race.status === "Running" && t != null;
   const wh = toNum(data.wattHrs);
@@ -316,40 +370,59 @@ function updateMetrics(carId, data) {
   const current = toNum(data.current);
   const distance = toNum(data.distance);
 
-  if (Number.isFinite(distance)) {
-    car.distance = distance;
-    if (car.lap && car.lap.startDistance == null) car.lap.startDistance = distance;
+  if (!late) {
+    car.dataT = t;
+
+    if (Number.isFinite(distance)) {
+      car.distance = distance;
+      if (car.lap && car.lap.startDistance == null) car.lap.startDistance = distance;
+    }
+
+    // Energy totals come from the car (watt hours are integrated on the car)
+    car.ampHrs = Number.isFinite(ah) ? ah : null;
+    if (Number.isFinite(wh)) {
+      car.wh = wh;
+      // The lap in progress started before we knew the energy
+      if (car.lap && car.lap.startWh == null) car.lap.startWh = wh;
+    }
+
+    updateBattery(car.batt, data);
   }
 
-  // Energy totals come from the car (watt hours are integrated on the car)
-  car.ampHrs = Number.isFinite(ah) ? ah : null;
-  if (Number.isFinite(wh)) {
-    car.wh = wh;
-    // The lap in progress started before we knew the energy
-    if (car.lap && car.lap.startWh == null) car.lap.startWh = wh;
+  // A late packet only has its own energy total to go by
+  const recentWh = late ? (Number.isFinite(wh) ? wh : null) : car.wh;
+  if (running && recentWh != null) {
+    insertByTime(car.recent, { t, wh: recentWh, distance: Number.isFinite(distance) ? distance : null }, (entry) => entry.t);
+    const newestT = car.recent.at(-1).t;
+    while (car.recent[0].t < newestT - RECENT_SECONDS) car.recent.shift();
   }
-
-  if (running && car.wh != null) {
-    car.recent.push({ t, wh: car.wh, distance: Number.isFinite(distance) ? distance : null });
-    while (car.recent.length && car.recent[0].t < t - RECENT_SECONDS) car.recent.shift();
-  }
-
-  updateBattery(car.batt, data);
 
   const x = toNum(data.gpsX);
   const y = toNum(data.gpsY);
+  const speed = toNum(data.speed);
   const hasPosition = data.fix === true && Number.isFinite(x) && Number.isFinite(y);
+  // Map points are [x, y, current, speed, timestamp]. Speed and timestamp are null when
+  // missing (and missing in laps saved before they were added)
+  const point = [x, y, Number.isFinite(current) ? current : 0, Number.isFinite(speed) ? speed : null, pointTime];
+  const trackPoint = [x, y, pointTime];
   if (hasPosition) {
-    car.track.push([x, y]);
+    insertByTime(car.track, trackPoint, (entry) => entry[2]);
     if (car.track.length > TRACK_POINTS) car.track.shift();
-    car.trail.push([x, y, Number.isFinite(current) ? current : 0]);
+    insertByTime(car.trail, point, (entry) => entry[4]);
     if (car.trail.length > TRAIL_POINTS) car.trail.shift();
   }
 
-  if (running && car.lap) {
+  if (running && car.lap && t >= car.lap.startT) {
     if (Number.isFinite(current)) car.lap.currents.push(current);
-    if (hasPosition) car.lap.points.push([x, y, Number.isFinite(current) ? current : 0]);
+    if (hasPosition) insertByTime(car.lap.points, point, (entry) => entry[4]);
+  } else if (running && hasPosition) {
+    // A late packet from before the current lap started fills in the map of the lap it
+    // was recorded in (if that lap still has its map points)
+    const lap = car.laps.find((rec) => rec.points && t >= rec.startT && t < rec.startT + rec.seconds);
+    if (lap) insertByTime(lap.points, point, (entry) => entry[4]);
   }
+
+  return hasPosition ? trackPoint : null;
 }
 
 function budgetTone(percent) {
@@ -358,7 +431,9 @@ function budgetTone(percent) {
 
 function renderMetrics(carId) {
   const car = carState(carId);
-  const t = raceSecondsNow();
+  // Metrics use the time of the newest data, so the totals and the time always match
+  // (they don't drift while the car is out of range or catching up on a backlog)
+  const t = car.dataT;
   const active = raceActive() && t != null;
   const ready = active && t >= MIN_PROJECTION_SECONDS;
 
@@ -382,7 +457,7 @@ function renderMetrics(carId) {
 
   // Power and speed vs. what the budget allows
   const rates = active ? recentRates(car) : { power: null, speed: null };
-  const allowed = active ? allowedPower(car, t) : null;
+  const allowed = active ? allowedPower(car.wh, t) : null;
   const target = targetSpeed(allowed);
   setNum(carId + "powerRecent", rates.power, 0);
   setNum(carId + "powerAllowed", allowed, 0);

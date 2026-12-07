@@ -49,6 +49,13 @@
 </div>
 {% endmacro %}
 
+{# Warning triangle for the alerts in the top bar #}
+{% macro warn_icon() %}
+<svg viewBox="0 0 24 24" class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01" />
+</svg>
+{% endmacro %}
+
 {# Summary of one car for the pit board, which keeps both cars visible together: laps, lap times,
    speed, projected energy, and the Lap +/- buttons (hidden until race control is unlocked).
    Called once per car from the loop in <main> #}
@@ -100,7 +107,8 @@
     </h2>
     <div class="flex items-center gap-2">
       <span id="{{ car_id }}fix" class="pill pill-gray">GPS —</span>
-      <span id="{{ car_id }}live" class="pill pill-gray">No data</span>
+      {# The dot blinks each time a packet arrives #}
+      <span id="{{ car_id }}live" class="pill pill-gray"><span id="{{ car_id }}liveDot" class="live-dot"></span><span id="{{ car_id }}liveText">No data</span></span>
     </div>
   </div>
 
@@ -217,6 +225,8 @@
     </h3>
     <div class="relative">
       <canvas id="{{ car_id }}map" class="aspect-4/3 w-full rounded-xl bg-slate-100 dark:bg-slate-950/60"></canvas>
+      <!-- Current and speed at the point under the pointer, placed by visuals.js -->
+      <div id="{{ car_id }}mapTip" class="map-tip" hidden></div>
       <!-- Automatic lapping, only for authenticated clients. The line is drawn and dragged by visuals.js -->
       <div class="raceControls absolute bottom-2 left-2 flex items-center gap-3 rounded-lg bg-white/85 px-2 py-1.5 text-xs shadow-sm backdrop-blur dark:bg-slate-900/85" style="display: none;">
         <label class="flex cursor-pointer items-center gap-2 font-medium" title="Drag the line across the track. Drag its ends to resize it.">
@@ -347,10 +357,6 @@
 <body class="min-h-dvh">
   <audio id="lapSound" src="{{ url_for('static', filename='lapsound.mp3') }}" preload="auto"></audio>
 
-  <div id="serverWarn" class="serverwarn" style="display: none;">
-    Server is offline or has an internal error!
-  </div>
-
   <!--Top bar with race controls and status-->
   <header class="sticky top-0 z-40 border-b border-slate-200 bg-white/85 backdrop-blur dark:border-slate-800 dark:bg-slate-950/85">
     <div class="mx-auto flex max-w-screen-2xl flex-wrap items-center gap-x-5 gap-y-2 px-4 py-2">
@@ -368,6 +374,16 @@
           <p id="raceTime" class="font-mono text-2xl font-bold tabular-nums">—</p>
           <p class="text-xs text-slate-500 dark:text-slate-400"><span id="raceRemaining">60:00</span> left</p>
         </div>
+      </div>
+
+      <!-- Warnings, shown by updatedata.js while there's a problem -->
+      <div class="flex min-w-0 flex-wrap items-center gap-2" role="status">
+        <span id="serverWarn" class="alert" hidden>
+          {{ warn_icon() }}<span>Server offline or has an internal error</span>
+        </span>
+        <span id="receiverWarn" class="alert" hidden>
+          {{ warn_icon() }}<span id="receiverWarnText" class="truncate"></span>
+        </span>
       </div>
 
       <div class="ml-auto flex items-center gap-3">

@@ -1,6 +1,7 @@
 from flask import Flask, render_template, jsonify, request
 from datetime import datetime
 import time
+import math
 import threading
 import sqlite3
 import pickle
@@ -27,7 +28,9 @@ RACEINFO_PATH = os.path.join(REPO_ROOT, "raceInfo.pkl")
 CARS = ["blue_445", "red_111"]  # Also the database table names (keep in sync with station.py)
 TIMING_INTERVAL = 0.2  # Seconds between timing broadcasts
 TELEMETRY_FRESHNESS = 5  # Seconds a car's last timestamp is trusted for lap boundaries
+LATE_PACKET_MAX = 600  # Seconds a packet can be behind the newest one and still count as late. Further back means the car's clock jumped (keep in sync with config.js)
 LAP_DEBOUNCE = 5  # Seconds after a lap+ that another lap+ is rejected (two dashboards auto lapping the same crossing)
+RECEIVER_STATUS_KEY = "receiver_status"  # Written by station.py (keep in sync)
 
 # gunicorn runs several workers, so race state lives in the pickle file (shared and
 # crash-safe), changes are serialized with a Redis lock, and only one worker
@@ -113,11 +116,23 @@ def format_time(seconds):
 def car_timestamp(car_id):
     # Use the car's own clock when possible so lap boundaries line up with the
     # timestamps stored in the database. Fall back to server time if the car is quiet
+    # The newest packet is live (the car sends it first), so add the time since it arrived
     car = latest_telemetry.get(car_id)
-    if car and car["timestamp"] is not None and time.time() - car["received"] < TELEMETRY_FRESHNESS:
-        return car["timestamp"]
+    now = time.time()
+    if car and car["timestamp"] is not None and now - car["received"] < TELEMETRY_FRESHNESS:
+        return car["timestamp"] + (now - car["received"])
     else:
-        return time.time()
+        return now
+
+
+def receiver_status():
+    # {"error": message or None} from station.py, or None if station.py isn't running
+    # (its key expires when it stops refreshing it)
+    try:
+        raw = redis_client.get(RECEIVER_STATUS_KEY)
+        return json.loads(raw) if raw else None
+    except (redis.RedisError, ValueError):
+        return None
 
 
 def build_timing(state):
@@ -127,6 +142,7 @@ def build_timing(state):
 
     timing = {
         "sysTime": datetime.now().strftime("%H:%M:%S"),
+        "receiver": receiver_status(),
         "status": status,
         "raceTime": format_time(elapsed),
         "raceSeconds": elapsed,  # Unformatted race time, used by the dashboard's pace metrics
@@ -140,6 +156,7 @@ def build_timing(state):
             "lapTime": None,
             "lastLapTime": None,
             "fastestLapTime": None,
+            "lastLapAt": None,  # Race seconds, used by the dashboard's lap metrics
         }
 
         if state is not None:
@@ -153,6 +170,7 @@ def build_timing(state):
             if lap_times:
                 car_info["lastLapTime"] = format_time(lap_times[-1])
                 car_info["fastestLapTime"] = format_time(min(lap_times))
+                car_info["lastLapAt"] = lap_marks[-1]
 
         timing["cars"][car_id] = car_info
 
@@ -197,9 +215,10 @@ def sync_db_laps(car_id, car_state, end_ts=None):
 
 
 ## Race control ##
-def change_state(action):
+def change_state(action, lap_ts=None):
     # Apply a change to the race state. Returns (state, error message or None)
     # action is "start", "stop", "pause", "resume", or "lap:<car_id>:<plus|minus>"
+    # lap_ts is the car timestamp of a lap+ (from auto lap), or None to mark it now
     with redis_client.lock(STATE_LOCK, timeout=10, blocking_timeout=10):
         state = load_state()
         status = race_status(state)
@@ -249,14 +268,28 @@ def change_state(action):
                 last_plus_at = car_state.get("last_plus_at")
                 if last_plus_at is not None and now - last_plus_at < LAP_DEBOUNCE:
                     return state, f"Lap already marked less than {LAP_DEBOUNCE} seconds ago"
+
+                race_time = race_elapsed(state, now)
+                car_ts = car_timestamp(car_id)
+                if lap_ts is not None:
+                    # Auto lap from a packet that may have arrived late in a backlog burst,
+                    # so mark the lap when the car actually crossed the line
+                    race_time = max(0.0, race_time - max(0.0, car_ts - lap_ts))
+                    car_ts = min(car_ts, lap_ts)
+
+                    # A late crossing may already have been marked by hand
+                    prev_race_time = car_state["laps"][-1]["race_time"] if car_state["laps"] else 0.0
+                    if race_time - prev_race_time < LAP_DEBOUNCE:
+                        return state, "Lap already marked at that time"
+
                 car_state["last_plus_at"] = now
 
                 # Never put a lap boundary before the previous one, which could
                 # happen if the car's clock jumps or we fall back to server time
                 prev_ts = car_state["laps"][-1]["car_ts"] if car_state["laps"] else car_state["start_ts"]
                 car_state["laps"].append({
-                    "race_time": race_elapsed(state, now),
-                    "car_ts": max(car_timestamp(car_id), prev_ts),
+                    "race_time": race_time,
+                    "car_ts": max(car_ts, prev_ts),
                 })
             elif car_state["laps"]:
                 car_state["laps"].pop()
@@ -272,8 +305,8 @@ def change_state(action):
     return state, None
 
 
-def respond(action):
-    state, error = change_state(action)
+def respond(action, lap_ts=None):
+    state, error = change_state(action, lap_ts)
     if error:
         return jsonify({"error": error}), 400
     return jsonify(build_timing(state))
@@ -308,7 +341,11 @@ def lap_control(car_id, delta):
         return jsonify({"error": "Not authenticated"}), 401
     if car_id not in CARS or delta not in ("plus", "minus"):
         return jsonify({"error": "Invalid lap action"}), 404
-    return respond(f"lap:{car_id}:{delta}")
+    # Auto lap sends the car timestamp of the crossing (?timestamp=), lap buttons don't
+    lap_ts = request.args.get("timestamp", type=float)
+    if lap_ts is not None and not math.isfinite(lap_ts):
+        lap_ts = None
+    return respond(f"lap:{car_id}:{delta}", lap_ts)
 
 
 ## Periodic timing broadcast ##
@@ -329,8 +366,15 @@ def record_telemetry(message):
         if event.get("type") != "telemetry":
             return
         data = event["data"]
+        timestamp = data.get("timestamp")
+        latest = latest_telemetry.get(data["id"])
+        # Packets older than the newest one are from the car's backlog, so they're skipped
+        if latest and timestamp is not None and latest["timestamp"] is not None:
+            behind = latest["timestamp"] - timestamp
+            if 0 < behind < LATE_PACKET_MAX:
+                return
         latest_telemetry[data["id"]] = {
-            "timestamp": data.get("timestamp"),
+            "timestamp": timestamp,
             "received": time.time(),
         }
     except (ValueError, KeyError, TypeError):

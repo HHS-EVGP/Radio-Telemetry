@@ -37,6 +37,8 @@ const LAP_LENGTH_LAPS = 5; // Recent complete laps used to measure the lap lengt
 const STORAGE_KEY = "evgpRaceMetrics"; // key for client cache
 const AUTO_LAP_KEY = "evgpAutoLap"; // key for the saved auto lap toggles and lines. Keys arte seperate because data lives for different ammounts of time
 const AUTO_LAP_MIN_SECONDS = 5; // Race seconds after a lap mark before the auto lap line can mark another (stops GPS jitter on the line from double counting)
+const AUTO_LAP_MAX_GAP = 3; // Seconds between two GPS points before the step between them is too long to trust for a line crossing
+const LATE_PACKET_MAX = 600; // Seconds a packet can be behind the newest one and still count as late. Further back means the car's clock jumped (keep in sync with webserver.py)
 
 // Numeric telemetry fields and their decimal places. Each one is shown in the element with id <carId><field>
 const NUMERIC_FIELDS = {
@@ -113,6 +115,17 @@ function formatLapTime(seconds) {
   const minutes = Math.floor(tenths / 600);
   const rest = tenths % 600;
   return `${minutes}:${String(Math.floor(rest / 10)).padStart(2, "0")}.${rest % 10}`;
+}
+
+// Add an item to a list that is kept in time order. Late packets fill in earlier times, so
+// the item may not belong at the end. Items without a time go at the end
+function insertByTime(list, item, timeOf) {
+  const time = timeOf(item);
+  let index = list.length;
+  if (time != null) {
+    while (index > 0 && timeOf(list[index - 1]) > time) index--;
+  }
+  list.splice(index, 0, item);
 }
 
 // True if segment p1-p2 crosses segment q1-q2. Points are [x, y]
