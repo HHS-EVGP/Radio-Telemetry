@@ -10,6 +10,16 @@
   --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", Menlo, monospace;
 }
 
+/* Secondary text color, used for labels, units, and notes */
+@utility text-muted {
+  @apply text-slate-500 dark:text-slate-400;
+}
+
+/* Monospaced digits that all take the same width, so changing numbers don't shift around */
+@utility num {
+  @apply font-mono tabular-nums;
+}
+
 @layer base {
   :root {
     /* Colors the JavaScript charts read, so they follow the theme */
@@ -60,7 +70,7 @@
 
   /* Hover tooltip on the track map */
   .map-tip {
-    @apply pointer-events-none absolute z-10 rounded-lg bg-white/95 px-2 py-1 font-mono text-xs whitespace-nowrap tabular-nums shadow-md ring-1 ring-slate-200 backdrop-blur dark:bg-slate-900/95 dark:ring-slate-700;
+    @apply pointer-events-none absolute z-10 rounded-lg bg-white/95 px-2 py-1 num text-xs whitespace-nowrap shadow-md ring-1 ring-slate-200 backdrop-blur dark:bg-slate-900/95 dark:ring-slate-700;
   }
 
   .card {
@@ -68,19 +78,59 @@
   }
 
   .card-title {
-    @apply mb-3 flex items-center justify-between gap-2 text-xs font-semibold tracking-wider text-slate-500 uppercase dark:text-slate-400;
+    @apply mb-3 flex items-center justify-between gap-2 text-xs font-semibold tracking-wider text-muted uppercase;
   }
 
   .stat-label {
-    @apply text-xs text-slate-500 dark:text-slate-400;
+    @apply text-xs text-muted;
   }
 
   .stat-value {
-    @apply font-mono text-lg font-semibold tabular-nums;
+    @apply num text-lg font-semibold;
   }
 
   .unit {
-    @apply ml-0.5 text-xs font-normal text-slate-500 dark:text-slate-400;
+    @apply ml-0.5 text-xs font-normal text-muted;
+  }
+
+  /* A shaded box inside a card that groups a few numbers */
+  .tile {
+    @apply rounded-xl bg-slate-50 p-3 dark:bg-slate-800/50;
+  }
+
+  .tile-value {
+    @apply num text-3xl font-bold;
+  }
+
+  /* The line above a meter: what it measures on the left, the reading on the right */
+  .meter-head {
+    @apply mb-1.5 flex items-baseline justify-between gap-2;
+  }
+
+  .meter-label {
+    @apply font-medium max-sm:text-sm;
+  }
+
+  .meter-reading {
+    @apply num whitespace-nowrap;
+  }
+
+  /* Chart key: each item is a swatch followed by a description */
+  .legend {
+    @apply mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted;
+  }
+
+  .legend-item {
+    @apply flex items-center gap-1.5;
+  }
+
+  .legend b {
+    @apply font-semibold text-slate-700 dark:text-slate-200;
+  }
+
+  /* Automatic lapping controls, floating over the bottom left corner of the track map */
+  .map-controls {
+    @apply absolute bottom-2 left-2 flex items-center gap-3 rounded-lg bg-white/85 px-2 py-1.5 text-xs shadow-sm backdrop-blur dark:bg-slate-900/85;
   }
 
   .btn {
@@ -129,7 +179,7 @@
   }
 
   .pedal {
-    @apply relative overflow-hidden rounded-md bg-slate-200 dark:bg-slate-800;
+    @apply relative h-20 w-5 overflow-hidden rounded-md bg-slate-200 dark:bg-slate-800;
   }
 
   .pedal-fill {
@@ -141,7 +191,7 @@
   }
 
   .segmented button {
-    @apply rounded-md px-2 py-0.5 text-xs font-medium text-slate-500 normal-case dark:text-slate-400;
+    @apply rounded-md px-2 py-0.5 text-xs font-medium text-muted normal-case;
   }
 
   .segmented button[aria-pressed="true"] {

@@ -52,6 +52,18 @@
 </div>
 {% endmacro %}
 
+{# Vertical bar for a pedal, with its percent and name below. The scripts set the height of `id`Bar
+   and the text of `id`. `color` is the fill's background class #}
+{% macro pedal(id, label, color) %}
+<div class="flex flex-col items-center gap-1">
+  <div class="pedal">
+    <div id="{{ id }}Bar" class="pedal-fill {{ color }}" style="height: 0%"></div>
+  </div>
+  <p class="num text-xs font-semibold"><span id="{{ id }}">—</span>%</p>
+  <p class="text-[10px] text-muted">{{ label }}</p>
+</div>
+{% endmacro %}
+
 {# Warning triangle for the alerts in the top bar #}
 {% macro warn_icon() %}
 <svg viewBox="0 0 24 24" class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -75,11 +87,11 @@
   <div class="flex flex-wrap items-end justify-between gap-x-3 gap-y-2">
     <div>
       <p class="stat-label">Laps</p>
-      <p id="{{ car_id }}laps" class="font-mono text-4xl leading-none font-bold tabular-nums sm:text-5xl">—</p>
+      <p id="{{ car_id }}laps" class="num text-4xl leading-none font-bold sm:text-5xl">—</p>
     </div>
     <div class="sm:text-right">
       <p class="stat-label">Lap time</p>
-      <p id="{{ car_id }}lapTime" class="font-mono text-2xl leading-none font-semibold tabular-nums sm:text-3xl">—</p>
+      <p id="{{ car_id }}lapTime" class="num text-2xl leading-none font-semibold sm:text-3xl">—</p>
     </div>
   </div>
 
@@ -106,7 +118,7 @@
   <div class="flex items-center justify-between gap-2 px-1">
     <h2 class="flex items-center gap-2 text-xl font-bold">
       <span class="h-6 w-1.5 rounded-full bg-(--car)"></span>{{ name }}
-      <span class="font-mono text-xs font-normal text-slate-500 dark:text-slate-400">{{ car_id }}</span>
+      <span class="font-mono text-xs font-normal text-muted">{{ car_id }}</span>
     </h2>
     <div class="flex items-center gap-2">
       <span id="{{ car_id }}fix" class="pill pill-gray">GPS —</span>
@@ -125,59 +137,59 @@
       <!-- Four across when the card is wide enough, otherwise two by two -->
       <div class="@container">
         <div class="grid grid-cols-2 gap-2 sm:gap-3 @lg:grid-cols-4">
-          <div class="rounded-xl bg-slate-50 p-2.5 sm:p-3 dark:bg-slate-800/50">
+          <div class="tile max-sm:p-2.5">
             <p class="stat-label">Proj. energy</p>
-            <p class="font-mono text-3xl font-bold tabular-nums"><span id="{{ car_id }}projWhPct">—</span><span class="unit text-sm">%</span></p>
+            <p class="tile-value"><span id="{{ car_id }}projWhPct">—</span><span class="unit text-sm">%</span></p>
             <p class="stat-label">of budget</p>
           </div>
-          <div class="rounded-xl bg-slate-50 p-2.5 sm:p-3 dark:bg-slate-800/50">
+          <div class="tile max-sm:p-2.5">
             <p class="stat-label">Target lap time</p>
-            <p class="font-mono text-3xl font-bold tabular-nums"><span id="{{ car_id }}targetLapTime">—</span></p>
+            <p class="tile-value"><span id="{{ car_id }}targetLapTime">—</span></p>
             <p class="stat-label">last <span id="{{ car_id }}paceLastLap">—</span></p>
           </div>
-          <div class="rounded-xl bg-slate-50 p-2.5 sm:p-3 dark:bg-slate-800/50">
+          <div class="tile max-sm:p-2.5">
             <p class="stat-label">Target speed</p>
-            <p class="font-mono text-3xl font-bold tabular-nums"><span id="{{ car_id }}targetSpeed">—</span></p>
+            <p class="tile-value"><span id="{{ car_id }}targetSpeed">—</span></p>
             <p class="stat-label">mph</p>
           </div>
-          <div class="rounded-xl bg-slate-50 p-2.5 sm:p-3 dark:bg-slate-800/50">
+          <div class="tile max-sm:p-2.5">
             <p class="stat-label">Last 2 min</p>
-            <p class="font-mono text-3xl font-bold tabular-nums"><span id="{{ car_id }}recentSpeed">—</span></p>
+            <p class="tile-value"><span id="{{ car_id }}recentSpeed">—</span></p>
             <p class="stat-label">mph</p>
           </div>
         </div>
       </div>
 
       <div>
-        <div class="mb-1.5 flex items-baseline justify-between gap-2">
-          <p class="font-medium max-sm:text-sm">Projected energy at <span data-config="raceLength">60:00</span></p>
-          <p class="font-mono whitespace-nowrap tabular-nums"><span id="{{ car_id }}projWh" class="text-xl font-bold">—</span><span class="unit">/ <span data-config="budgetWh">590</span> Wh</span></p>
+        <div class="meter-head">
+          <p class="meter-label">Projected energy at <span data-config="raceLength">60:00</span></p>
+          <p class="meter-reading"><span id="{{ car_id }}projWh" class="text-xl font-bold">—</span><span class="unit">/ <span data-config="budgetWh">590</span> Wh</span></p>
         </div>
         {{ meter(car_id ~ "projWhBar", car_id ~ "projWhMark", "h-3.5") }}
-        <p class="mt-1 text-xs text-slate-500 dark:text-slate-400"><span id="{{ car_id }}wattHrs">—</span> Wh used so far</p>
+        <p class="mt-1 text-xs text-muted"><span id="{{ car_id }}wattHrs">—</span> Wh used so far</p>
       </div>
 
       <div>
-        <div class="mb-1.5 flex items-baseline justify-between gap-2">
-          <p class="font-medium max-sm:text-sm">Projected amp hours at <span data-config="raceLength">60:00</span></p>
-          <p class="font-mono whitespace-nowrap tabular-nums"><span id="{{ car_id }}estEndAmpHrs" class="text-xl font-bold">—</span><span class="unit">/ <span data-config="budgetAh">13</span> Ah</span></p>
+        <div class="meter-head">
+          <p class="meter-label">Projected amp hours at <span data-config="raceLength">60:00</span></p>
+          <p class="meter-reading"><span id="{{ car_id }}estEndAmpHrs" class="text-xl font-bold">—</span><span class="unit">/ <span data-config="budgetAh">13</span> Ah</span></p>
         </div>
         {{ meter(car_id ~ "projAhBar", car_id ~ "projAhMark", "h-3.5") }}
-        <p class="mt-1 text-xs text-slate-500 dark:text-slate-400"><span id="{{ car_id }}ampHrs">—</span> Ah used so far</p>
+        <p class="mt-1 text-xs text-muted"><span id="{{ car_id }}ampHrs">—</span> Ah used so far</p>
       </div>
 
       <div>
-        <div class="mb-1.5 flex items-baseline justify-between gap-2">
-          <p class="font-medium max-sm:text-sm">Power, last 2 min vs. allowed</p>
-          <p class="font-mono whitespace-nowrap tabular-nums"><span id="{{ car_id }}powerRecent" class="text-xl font-bold">—</span><span class="unit">/ <span id="{{ car_id }}powerAllowed">—</span> W</span></p>
+        <div class="meter-head">
+          <p class="meter-label">Power, last 2 min vs. allowed</p>
+          <p class="meter-reading"><span id="{{ car_id }}powerRecent" class="text-xl font-bold">—</span><span class="unit">/ <span id="{{ car_id }}powerAllowed">—</span> W</span></p>
         </div>
         {{ meter(car_id ~ "powerBar", car_id ~ "powerMark", "h-3.5") }}
       </div>
 
-      <div class="grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-3 dark:bg-slate-800/50">
+      <div class="tile grid grid-cols-2 gap-3">
         {{ stat(car_id ~ "restVoltage", "Resting voltage", "V") }}
         {{ stat(car_id ~ "resistance", "Resistance", "Ω") }}
-        <p class="col-span-2 text-xs text-slate-500 dark:text-slate-400">
+        <p class="col-span-2 text-xs text-muted">
           Battery: <span id="{{ car_id }}battStatus" class="font-semibold">Estimating…</span>
           (warns below <span data-config="vocWarning">47.5</span> V or above <span data-config="rWarning">0.14</span> Ω, about 7–10 min before the voltage collapses)
         </p>
@@ -189,31 +201,31 @@
   <section class="card">
     <h3 class="card-title">Lap energy</h3>
     <!-- Key: each swatch is drawn like the chart part it describes -->
-    <div class="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-      <span class="flex items-center gap-1.5">
+    <div class="legend">
+      <span class="legend-item">
         <span class="flex items-end gap-0.5">
           <span class="h-3.5 w-1.5 rounded-sm bg-emerald-500"></span>
           <span class="h-3.5 w-1.5 rounded-sm bg-red-500"></span>
           <span class="h-3.5 w-1.5 rounded-sm bg-slate-400 dark:bg-slate-600"></span>
         </span>
-        <span><b class="font-semibold text-slate-700 dark:text-slate-200">Bar:</b> Wh used (gray means a partial lap)</span>
+        <span><b>Bar:</b> Wh used (gray means a partial lap)</span>
       </span>
-      <span class="flex items-center gap-1.5">
+      <span class="legend-item">
         <span class="h-0.5 w-4 bg-slate-900 dark:bg-white"></span>
-        <span><b class="font-semibold text-slate-700 dark:text-slate-200">Line:</b> Wh allowed</span>
+        <span><b>Line:</b> Wh allowed</span>
       </span>
-      <span class="flex items-center gap-1.5">
+      <span class="legend-item">
         <span class="relative flex h-3.5 w-4 items-center justify-center">
           <span class="absolute h-0.5 w-4 bg-amber-500"></span>
           <span class="relative size-2.5 rounded-full bg-emerald-500"></span>
         </span>
-        <span><b class="font-semibold text-slate-700 dark:text-slate-200">Dot:</b> peak current (scale on right axis)</span>
+        <span><b>Dot:</b> peak current (scale on right axis)</span>
       </span>
     </div>
-    <svg id="{{ car_id }}lapChart" viewBox="0 0 320 150" class="w-full text-slate-500 dark:text-slate-400" role="img" aria-label="Energy used per lap"></svg>
+    <svg id="{{ car_id }}lapChart" viewBox="0 0 320 150" class="w-full text-muted" role="img" aria-label="Energy used per lap"></svg>
     <div class="mt-2 grid grid-cols-2 gap-3 text-sm">
-      <p><span class="stat-label block">Last lap</span><span id="{{ car_id }}lastLapEnergy" class="font-mono tabular-nums">—</span></p>
-      <p><span class="stat-label block">Most efficient lap</span><span id="{{ car_id }}bestLapEnergy" class="font-mono tabular-nums">—</span></p>
+      <p><span class="stat-label block">Last lap</span><span id="{{ car_id }}lastLapEnergy" class="num">—</span></p>
+      <p><span class="stat-label block">Most efficient lap</span><span id="{{ car_id }}bestLapEnergy" class="num">—</span></p>
     </div>
   </section>
 
@@ -231,7 +243,7 @@
       <!-- Current and speed at the point under the pointer, placed by visuals.js -->
       <div id="{{ car_id }}mapTip" class="map-tip" hidden></div>
       <!-- Automatic lapping, only for authenticated clients. The line is drawn and dragged by visuals.js -->
-      <div class="raceControls absolute bottom-2 left-2 flex items-center gap-3 rounded-lg bg-white/85 px-2 py-1.5 text-xs shadow-sm backdrop-blur dark:bg-slate-900/85" style="display: none;">
+      <div class="raceControls map-controls" style="display: none;">
         <label class="flex cursor-pointer items-center gap-2 font-medium" title="Drag the line across the track. Drag its ends to resize it.">
           <input type="checkbox" role="switch" class="switch" data-auto-lap="{{ car_id }}">Automatic lapping
         </label>
@@ -241,7 +253,7 @@
       </div>
     </div>
     <!-- Current color scale, drawn by visuals.js -->
-    <div class="mt-2 flex items-start gap-2 text-xs text-slate-500 dark:text-slate-400">
+    <div class="mt-2 flex items-start gap-2 text-xs text-muted">
       <span><span data-config="mapCurrentMin">−25</span> A</span>
       <div class="relative mt-1 mb-4 flex-1">
         <div class="current-legend h-2 rounded-full bg-slate-200 dark:bg-slate-800"></div>
@@ -276,20 +288,8 @@
         </svg>
 
         <div class="flex gap-2">
-          <div class="flex flex-col items-center gap-1">
-            <div class="pedal h-20 w-5">
-              <div id="{{ car_id }}throttleBar" class="pedal-fill bg-emerald-500" style="height: 0%"></div>
-            </div>
-            <p class="font-mono text-xs font-semibold tabular-nums"><span id="{{ car_id }}throttle">—</span>%</p>
-            <p class="text-[10px] text-slate-500 dark:text-slate-400">Throttle</p>
-          </div>
-          <div class="flex flex-col items-center gap-1">
-            <div class="pedal h-20 w-5">
-              <div id="{{ car_id }}brakeBar" class="pedal-fill bg-red-500" style="height: 0%"></div>
-            </div>
-            <p class="font-mono text-xs font-semibold tabular-nums"><span id="{{ car_id }}brake">—</span>%</p>
-            <p class="text-[10px] text-slate-500 dark:text-slate-400">Brake</p>
-          </div>
+          {{ pedal(car_id ~ "throttle", "Throttle", "bg-emerald-500") }}
+          {{ pedal(car_id ~ "brake", "Brake", "bg-red-500") }}
         </div>
       </div>
 
@@ -309,9 +309,9 @@
       <div class="space-y-2.5">
         {% for field, label in [("motorTemp", "Motor"), ("batt1", "Battery 1"), ("batt2", "Battery 2"), ("batt3", "Battery 3"), ("batt4", "Battery 4"), ("ambientTemp", "Ambient")] %}
         <div class="grid grid-cols-[5.5rem_1fr_3.5rem] items-center gap-2 text-sm">
-          <span class="text-slate-500 dark:text-slate-400">{{ label }}</span>
+          <span class="text-muted">{{ label }}</span>
           {{ meter(car_id ~ field ~ "Bar") }}
-          <span id="{{ car_id }}{{ field }}" class="text-right font-mono font-semibold tabular-nums">—</span>
+          <span id="{{ car_id }}{{ field }}" class="num text-right font-semibold">—</span>
         </div>
         {% endfor %}
       </div>
@@ -367,15 +367,15 @@
         <img src="{{ url_for('static', filename='favicon.png') }}" alt="" class="size-8 rounded-lg">
         <div class="leading-tight">
           <h1 class="text-base font-bold">HHS EVGP</h1>
-          <p class="text-xs text-slate-500 dark:text-slate-400">Live telemetry</p>
+          <p class="text-xs text-muted">Live telemetry</p>
         </div>
       </div>
 
       <div class="flex items-center gap-3">
         <span id="raceStatus" class="pill pill-gray">—</span>
         <div class="leading-tight">
-          <p id="raceTime" class="font-mono text-2xl font-bold tabular-nums">—</p>
-          <p class="text-xs text-slate-500 dark:text-slate-400"><span id="raceRemaining" data-config="raceLength">60:00</span> left</p>
+          <p id="raceTime" class="num text-2xl font-bold">—</p>
+          <p class="text-xs text-muted"><span id="raceRemaining" data-config="raceLength">60:00</span> left</p>
         </div>
       </div>
 
@@ -396,7 +396,7 @@
         </div>
         <div class="text-right leading-tight">
           <p class="stat-label">Server time</p>
-          <p id="sysTime" class="font-mono text-sm font-semibold tabular-nums">—</p>
+          <p id="sysTime" class="num text-sm font-semibold">—</p>
         </div>
         <button id="themeToggle" type="button" class="btn size-9 p-0" aria-label="Toggle dark mode" onclick="toggleTheme()">
           <svg viewBox="0 0 24 24" class="size-5 dark:hidden" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
