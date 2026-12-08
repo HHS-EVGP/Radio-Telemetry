@@ -77,16 +77,28 @@ function updateLiveStatus() {
 function showServerWarn(show) {
   const serverWarn = document.getElementById("serverWarn");
   if (serverWarn) serverWarn.hidden = !show;
-  // The receiver status comes through the server, so it's unknown while the server is offline
-  if (show) showReceiverWarn(null);
+  // The receiver status and server errors come through the server, so they're unknown while it's offline
+  if (show) {
+    showReceiverWarn(null);
+    showServerErrorWarn(null);
+  }
+}
+
+// Shows message in a warning (or hides it if message is null). The title shows it in full if it's truncated
+function showWarn(id, message) {
+  const warn = document.getElementById(id);
+  if (!warn) return;
+  warn.hidden = message == null;
+  warn.title = message ?? "";
+  setText(`${id}Text`, message);
 }
 
 function showReceiverWarn(message) {
-  const receiverWarn = document.getElementById("receiverWarn");
-  if (!receiverWarn) return;
-  receiverWarn.hidden = message == null;
-  receiverWarn.title = message ?? "";
-  setText("receiverWarnText", message);
+  showWarn("receiverWarn", message);
+}
+
+function showServerErrorWarn(message) {
+  showWarn("serverErrorWarn", message);
 }
 
 // status is {error: message or null} from station.py, or null if station.py isn't running
@@ -104,6 +116,7 @@ function updateTiming(data) {
   // Server time
   setText("sysTime", data.sysTime);
   updateReceiverStatus(data.receiver);
+  showServerErrorWarn(data.serverError ?? null);
 
   // A different race started (or the page just opened)
   if ((data.raceStartedAt ?? null) !== race.startedAt) {

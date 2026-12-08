@@ -38,6 +38,26 @@ LEADER_KEY = "timing_leader"
 LEADER_TTL = 2  # Seconds before another worker takes over from a leader that stopped renewing
 WORKER_ID = uuid.uuid4().hex.encode()
 
+# Latest server error for the dashboard, in Redis so every worker's errors are shown.
+# Lap sync errors only happen on a lap change, so they stay up for a while
+SERVER_ERROR_KEY = "server_error"
+SERVER_ERROR_HOLD = 30  # Seconds an error stays on the dashboard after it last happened
+
+
+def set_server_error(message):
+    try:
+        redis_client.set(SERVER_ERROR_KEY, message, ex=SERVER_ERROR_HOLD)
+    except redis.RedisError as e:
+        print("Error saving server error:", e)
+
+
+def server_error():
+    try:
+        raw = redis_client.get(SERVER_ERROR_KEY)
+        return raw.decode() if raw else None
+    except redis.RedisError:
+        return None
+
 
 ## Authentication setup ##
 # Race and lap controls require the access code in AUTH_CODE_PATH (gitignored).
@@ -94,6 +114,7 @@ def load_state():
             return pickle.load(file)
     except Exception as e:
         print("Error unpickling race data:", e)
+        set_server_error(f"Can't read race state ({os.path.basename(RACEINFO_PATH)}), showing no race: {e}")
         return None
 
 
@@ -185,6 +206,7 @@ def build_timing(state):
     return {
         "sysTime": datetime.now().strftime("%H:%M:%S"),
         "receiver": receiver_status(),
+        "serverError": server_error(),
         "status": race_status(state),
         "raceTime": format_time(elapsed),
         "raceSeconds": elapsed,  # Unformatted race time, used by the dashboard's pace metrics
@@ -206,6 +228,8 @@ def sync_db_laps(car_id, car_state, end_ts=None):
     # lap- (corrections) both leave the database consistent. Points in the
     # current lap stay NULL until the next lap change or the end of the race
     if not os.path.exists(DB_PATH):
+        print(f"No database at {DB_PATH}, laps not saved for {car_id}")
+        set_server_error(f"Laps not saved to the database for {CARS[car_id]['name']}: database file is missing")
         return
 
     # Car timestamps where each lap starts. Lap n (counting from 0) is every
@@ -228,6 +252,7 @@ def sync_db_laps(car_id, car_state, end_ts=None):
                             [current_lap, bounds[-1], end_ts])
     except sqlite3.Error as e:
         print(f"Error updating laps in {car_id}:", e)
+        set_server_error(f"Laps not saved to the database for {CARS[car_id]['name']}: {e}")
     finally:
         con.close()
 
@@ -461,6 +486,6 @@ def timing_loop():
 
 threading.Thread(target=timing_loop, daemon=True).start()
 
-# For local testing without gunicorn. Run from the repo root so imports work
+# For local testing without gunicorn
 if __name__ == "__main__":
     app.run(threaded=True, debug=True, host="0.0.0.0", port=5000)
