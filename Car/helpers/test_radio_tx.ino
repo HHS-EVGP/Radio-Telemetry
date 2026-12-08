@@ -4,20 +4,19 @@
 #include <WiFi.h>
 #include <esp_wifi.h>
 
-// Receiver mac address
+// MAC address of the test receiver board (running test_radio_rx.ino), not the base station receiver
 uint8_t broadcastAddress[] = {0x68, 0xfe, 0x71, 0x0c, 0xa9, 0x20};
 
-// Packet structure
+// Must match the struct in test_radio_rx.ino
 typedef struct struct_message {
   int a;
 } struct_message;
 
-// Create a struct_message called myData
 struct_message myData;
 
 esp_now_peer_info_t peerInfo;
 
-// Return data send success
+// Print whether the receiver got the packet
 void OnDataSent(const uint8_t *mac_addr, esp_now_send_status_t status) {
   Serial.println(status == ESP_NOW_SEND_SUCCESS ? "Delivery Success" : "Delivery Fail");
 }
@@ -30,22 +29,23 @@ void setup() {
 
   // Start wifi to set configuration
   if (esp_wifi_start() != ESP_OK) {
-      Serial.println("WiFi start failed");
-      return;
+    Serial.println("WiFi start failed");
+    return;
   }
 
-  // Set low data rate mode
+  // Long range mode, like the car and receiver
   esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_LR);
 
   // Override data rate to lowest possible
   //esp_wifi_config_espnow_rate(WIFI_IF_STA, WIFI_PHY_RATE_LORA_250K);
 
-  // Set max power
-  esp_wifi_set_max_tx_power(80); // 20 dbm
+  // Set max power (units of 0.25 dBm, so 80 = 20 dBm)
+  esp_wifi_set_max_tx_power(80);
 
   // Init ESP-NOW
   if (esp_now_init() != ESP_OK) {
     Serial.println("Error initializing ESP-NOW");
+    return;
   }
 
   // Register for send callback to get status of packet delivery

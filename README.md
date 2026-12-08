@@ -90,7 +90,7 @@ tio /dev/ttyUSB#.
 
 #### Using Arduino IDE
 
-> **Caution:** Arduino IDE requires that each sketch goes in its own folder, so be sure to separate the various .ino files under `Car/` before trying to open them
+> **Caution:** Arduino IDE requires that each sketch goes in its own folder with the same name, so be sure to separate the various .ino files under `Car/` before trying to open them. `collector.ino` needs the `.h` files next to it (`packet.h`, `status.h`, `sensors.h`, `battery.h`, `radio.h`, `sdlog.h`) copied into its folder too
 
 Install the `esp32` board package by Espressif and the following libraries:
 - `7Semi-ADS1xx5`
@@ -100,6 +100,8 @@ Install the `esp32` board package by Espressif and the following libraries:
 > Be sure to install all dependencies when prompted
 
 To pick the car, change `#define BLUECAR` to `#define REDCAR` in `Car/collector.ino`.
+
+Car IDs are set in `Car/packet.h`, and must match `CARS` in `BaseStation/common.py`.
 
 #### On the Base Station
 Create a Python virtual environment and install the following with pip:
@@ -135,7 +137,17 @@ Next you need to set up the Python environment.
     source pyenv/bin/activate
     pip install pyserial flask flask-sse redis gevent gunicorn
 
-At this point, if you are using Linux, you can simply run the startup script. Make sure that you specify your hotspot information (`IFACE`, `SSID`, and `PASSWRD`) in the script and plug in the programmed receiver ESP32.
+Create two config files in `BaseStation/` (both are gitignored):
+
+- `wifiConfig.sh`, which defines your hotspot information for the startup script:
+
+      IFACE="wlan0"
+      SSID="EVGP"
+      PASSWRD="your-password"
+
+- `authCode.txt`, which holds the access code needed to control the race and laps from the dashboard. Without it, race control stays locked.
+
+At this point, if you are using Linux, you can simply run the startup script. Plug in the programmed receiver ESP32 first.
 
     BaseStation/startup.sh
 

@@ -4,53 +4,18 @@
 #include <ArduinoJson.h>
 #include <math.h>
 
-// Packet structure
-// The packet's raw bytes are copied into this struct, so it MUST stay identical
-// (field order and types) to the TelemetryPacket in Car/collector.ino
-typedef struct TelemetryPacket {
-  char id[12];
-  double timestamp;  // Unix time in seconds, NAN if the car has no GPS time
+// Base station receiver: prints each telemetry packet from the cars to USB serial
+// as one line of JSON, for station.py
 
-  // CA
-  float ampHrs;
-  float voltage;
-  float current;
-  float speed;
-  float distance;
+// TelemetryPacket and carData (the most recently received packet) come from
+// Car/packet.h, shared with the car so the struct always matches
+// (PlatformIO adds Car/ to the include path, Arduino IDE users copy packet.h
+// next to this sketch)
+#include "packet.h"
 
-  // Calculated on the car from the CA data
-  float wattHrs;
-  float restVoltage;
-  float resistance;
-
-  // GPS
-  bool fix;
-  double gpsX;
-  double gpsY;
-
-  // Analog
-  float throttle;
-  float brake;
-  float motorTemp;
-  float batt1;
-  float batt2;
-  float batt3;
-  float batt4;
-
-  // IMU
-  float ambientTemp;
-  float roll;
-  float pitch;
-  float heading;
-  float altitude;
-} TelemetryPacket;
-
-
-// The most recently received packet
-TelemetryPacket carData;
-
-// Callback function that will be executed when data is received
-// Each packet is printed to serial as one line of JSON for station.py
+// Runs when a packet is received
+// (Anything else printed to serial is shown on the dashboard by station.py if it
+// contains "error", "fail", or "wrong")
 void onDataRecv(const uint8_t *mac, const uint8_t *incomingData, int len) {
   // Ignore anything that isn't a telemetry packet
   if (len != sizeof(carData)) {
@@ -120,7 +85,7 @@ void setup() {
     ESP.restart();
   }
 
-  // Set low data rate mode
+  // Long range mode. The cars must use the same protocol for the receiver to hear them
   esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_LR);
 
   // Set max power (units of 0.25 dBm, so 80 = 20 dBm)
