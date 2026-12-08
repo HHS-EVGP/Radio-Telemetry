@@ -2,12 +2,14 @@
 
 # Move to the root folder of the project
 cd "$(dirname "$0")/.."
-source BaseStation/wifiConfig.sh # This defines IFACE, SSID, and PASSWRD
 
-# You can set your own hotspot parameters here
-#SSID=""
-#PASSWRD=""
-#IFACE=""
+# Hotspot settings (IFACE, SSID, and PASSWRD) come from the gitignored wifiConfig.sh
+if [ ! -f BaseStation/wifiConfig.sh ]; then
+	echo "Missing BaseStation/wifiConfig.sh"
+	echo "Please create it and set SSID, PASSWD, and IFACE"
+	exit 1
+fi
+source BaseStation/wifiConfig.sh
 
 # Stop the webserver and hotspot when the script ends
 cleanup() {

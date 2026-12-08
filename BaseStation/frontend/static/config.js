@@ -7,6 +7,8 @@ const WH_PER_MILE_INTERCEPT = -1.6;
 const RECENT_SECONDS = 120; // Window for "last 2 minutes" power and speed
 const MIN_PROJECTION_SECONDS = 30; // Period to not give projections because they are too noisy
 const ON_PACE_MPH = 0.5; // Speed difference from the target that still counts as on pace
+const FAR_OVER_PACE_MPH = 2; // Going this much faster than the target turns the pace advice red
+const OVER_BUDGET_PERCENT = 105; // Percent of the energy budget or allowed power that shows red (over 100 is amber)
 
 // Battery collapse warning (gave 7-10 minutes warning in both 2026 races)
 // The car estimates restVoltage and resistance from the voltage sag under load every 30 seconds
@@ -34,11 +36,12 @@ const TRACK_POINTS = 3000; // GPS points kept for the map outline
 const TRAIL_POINTS = 150; // GPS points shown on the live map when no race is running
 const CHART_LAPS = 15; // Laps shown in the lap energy chart
 const LAP_LENGTH_LAPS = 5; // Recent complete laps used to measure the lap length for the target lap time
-const STORAGE_KEY = "evgpRaceMetrics"; // key for client cache
-const AUTO_LAP_KEY = "evgpAutoLap"; // key for the saved auto lap toggles and lines. Keys arte seperate because data lives for different ammounts of time
+
+// localStorage keys. They're two separate keys because the race metrics only last one race, and the auto lap settings carry over
+const STORAGE_KEY = "evgpRaceMetrics";
+const AUTO_LAP_KEY = "evgpAutoLap";
 const AUTO_LAP_MIN_SECONDS = 5; // Race seconds after a lap mark before the auto lap line can mark another (stops GPS jitter on the line from double counting)
 const AUTO_LAP_MAX_GAP = 3; // Seconds between two GPS points before the step between them is too long to trust for a line crossing
-const LATE_PACKET_MAX = 600; // Seconds a packet can be behind the newest one and still count as late. Further back means the car's clock jumped (keep in sync with webserver.py)
 
 // Numeric telemetry fields and their decimal places. Each one is shown in the element with id <carId><field>
 const NUMERIC_FIELDS = {
@@ -60,18 +63,18 @@ function setText(id, text) {
   }
 }
 
+// A number from the telemetry, or NaN if it's missing (null/undefined, or NAN on the car)
+function toNum(value) {
+  const parsed = parseFloat(value);
+  return Number.isFinite(parsed) ? parsed : NaN;
+}
+
 // Helper to show a number with a fixed number of decimals, or a dash if it's missing
 function setNum(id, num, decimals = 1) {
   const elem = document.getElementById(id);
   if (!elem) return;
-  // null/undefined (missing or NAN on the car) parse to NaN
-  const parsed = parseFloat(num);
-  elem.textContent = Number.isFinite(parsed) ? parsed.toFixed(decimals) : "—";
-}
-
-function toNum(value) {
-  const parsed = parseFloat(value);
-  return Number.isFinite(parsed) ? parsed : NaN;
+  const value = toNum(num);
+  elem.textContent = Number.isFinite(value) ? value.toFixed(decimals) : "—";
 }
 
 // Clamp returns the value to the range (min, max)
@@ -79,9 +82,26 @@ function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
 }
 
+// A percent kept between 0 and 100, or 0 if it's missing
+function toPercent(value) {
+  return Number.isFinite(value) ? clamp(value, 0, 100) : 0;
+}
+
 function setWidth(id, percent) {
   const elem = document.getElementById(id);
-  if (elem) elem.style.width = (Number.isFinite(percent) ? clamp(percent, 0, 100) : 0) + "%";
+  if (elem) elem.style.width = toPercent(percent) + "%";
+}
+
+function setHeight(id, percent) {
+  const elem = document.getElementById(id);
+  if (elem) elem.style.height = toPercent(percent) + "%";
+}
+
+// "red" above redAbove, "amber" above amberAbove, otherwise "green" (also when the value is missing)
+function levelTone(value, amberAbove, redAbove) {
+  if (value > redAbove) return "red";
+  if (value > amberAbove) return "amber";
+  return "green";
 }
 
 // Swap one of a set of classes on an element, like the pill colors
@@ -132,7 +152,10 @@ function insertByTime(list, item, timeOf) {
 function segmentsCross(p1, p2, q1, q2) {
   // Which side of the line a-b point c is on: 1, -1, or 0 if it's on the line
   const side = (a, b, c) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
-  return side(p1, p2, q1) * side(p1, p2, q2) < 0 && side(q1, q2, p1) * side(q1, q2, p2) < 0;
+  // They cross when each segment's ends are on opposite sides of the other segment
+  const qSplitByP = side(p1, p2, q1) * side(p1, p2, q2) < 0;
+  const pSplitByQ = side(q1, q2, p1) * side(q1, q2, p2) < 0;
+  return qSplitByP && pSplitByQ;
 }
 
 // Function for extracting values from the stylesheet, so that canvases can match the theme

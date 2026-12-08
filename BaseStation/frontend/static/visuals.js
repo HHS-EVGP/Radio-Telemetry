@@ -36,15 +36,14 @@ function updateSpeedTarget(carId, target) {
 function updateGauges(carId, data) {
   const speed = toNum(data.speed);
   const arc = document.getElementById(carId + "speedArc");
-  if (arc) arc.setAttribute("stroke-dasharray", `${Number.isFinite(speed) ? clamp(speed / SPEED_MAX * 100, 0, 100) : 0} 100`);
+  // The arc's pathLength is 100, so the dash length is the percent of the arc that's filled
+  if (arc) arc.setAttribute("stroke-dasharray", `${toPercent(speed / SPEED_MAX * 100)} 100`);
   setNum(carId + "pitSpeed", speed, 1);
 
   const throttle = toNum(data.throttle) / PEDAL_SCALE;
   const brake = toNum(data.brake) / PEDAL_SCALE;
-  const throttleBar = document.getElementById(carId + "throttleBar");
-  if (throttleBar) throttleBar.style.height = (Number.isFinite(throttle) ? clamp(throttle, 0, 100) : 0) + "%";
-  const brakeBar = document.getElementById(carId + "brakeBar");
-  if (brakeBar) brakeBar.style.height = (Number.isFinite(brake) ? clamp(brake, 0, 100) : 0) + "%";
+  setHeight(carId + "throttleBar", throttle);
+  setHeight(carId + "brakeBar", brake);
 
   const voltage = toNum(data.voltage);
   const current = toNum(data.current);
@@ -56,20 +55,20 @@ function updateGauges(carId, data) {
 
   TEMP_FIELDS.forEach((field) => {
     const temp = toNum(data[field]);
-    const bar = document.getElementById(carId + field + "Bar");
-    const value = document.getElementById(carId + field);
-    const tone = temp > HOT_TEMP ? "red" : temp > WARM_TEMP ? "amber" : "green";
+    const tone = levelTone(temp, WARM_TEMP, HOT_TEMP);
     setWidth(carId + field + "Bar", temp / TEMP_MAX * 100);
-    setTone(bar, BG_TONES, tone);
-    setTone(value, TEXT_TONES, temp > HOT_TEMP ? "red" : null);
+    setTone(document.getElementById(carId + field + "Bar"), BG_TONES, tone);
+    // Only the hot temperatures are colored, so the numbers stay easy to read
+    setTone(document.getElementById(carId + field), TEXT_TONES, tone === "red" ? "red" : null);
   });
 
-  const roll = toNum(data.roll);
-  const pitch = toNum(data.pitch);
   const horizon = document.getElementById(carId + "horizon");
   if (horizon) {
-    horizon.setAttribute("transform",
-      `rotate(${Number.isFinite(roll) ? -roll : 0}) translate(0 ${Number.isFinite(pitch) ? clamp(pitch, -45, 45) : 0})`);
+    const roll = toNum(data.roll);
+    const pitch = toNum(data.pitch);
+    const angle = Number.isFinite(roll) ? -roll : 0;
+    const offset = Number.isFinite(pitch) ? clamp(pitch, -45, 45) : 0;
+    horizon.setAttribute("transform", `rotate(${angle}) translate(0 ${offset})`);
   }
 
   const heading = toNum(data.heading);
@@ -88,24 +87,51 @@ function updateGauges(carId, data) {
 
 
 //// Lap energy chart ////
+// Lap summary like "#4 · 9.8 Wh · 1:52"
+function formatLapSummary(lap) {
+  if (!lap) return "—";
+  const energy = lap.wh != null ? lap.wh.toFixed(1) + " Wh" : "—";
+  return `#${lap.number} · ${energy} · ${formatClock(lap.seconds)}`;
+}
+
+// Tooltip for a lap's bar
+function lapTitle(lap) {
+  const used = lap.wh?.toFixed(1) ?? "—";
+  const allowed = lap.whAllowed?.toFixed(1) ?? "—";
+  const peak = lap.peakCurrent?.toFixed(0) ?? "—";
+  const partial = lap.complete ? "" : " (partial)";
+  return `Lap ${lap.number}: ${used} Wh used, ${allowed} Wh allowed, ${formatClock(lap.seconds)}, peak ${peak} A${partial}`;
+}
+
+function lapBarClass(lap) {
+  if (!lap.complete) return "fill-slate-400 dark:fill-slate-600";
+  const overBudget = lap.wh != null && lap.whAllowed != null && lap.wh > lap.whAllowed;
+  return overBudget ? "fill-red-500" : "fill-emerald-500";
+}
+
+const PEAK_CURRENT_CLASSES = { green: "fill-emerald-500", amber: "fill-amber-500", red: "fill-red-500" };
+
 function drawLapChart(carId) {
   const svg = document.getElementById(carId + "lapChart");
   if (!svg) return;
   const car = carState(carId);
   const laps = car.laps.slice(-CHART_LAPS);
 
-  const formatLap = (lap) => lap
-    ? `#${lap.number} · ${lap.wh != null ? lap.wh.toFixed(1) + " Wh" : "—"} · ${formatClock(lap.seconds)}`
-    : "—";
-  setText(carId + "lastLapEnergy", formatLap(car.laps.at(-1)));
-  setText(carId + "bestLapEnergy", formatLap(bestLap(car)));
+  setText(carId + "lastLapEnergy", formatLapSummary(car.laps.at(-1)));
+  setText(carId + "bestLapEnergy", formatLapSummary(bestLap(car)));
 
   if (!laps.length) {
     svg.innerHTML = `<text x="160" y="75" text-anchor="middle" fill="currentColor" font-size="11">Lap energy appears after the first lap</text>`;
     return;
   }
 
-  const width = 320, height = 150, left = 30, right = 30, top = 8, bottom = 20;
+  // Size of the svg viewBox, and the margins around the plot for the axis labels
+  const width = 320;
+  const height = 150;
+  const left = 30;
+  const right = 30;
+  const top = 8;
+  const bottom = 20;
   const plotW = width - left - right;
   const plotH = height - top - bottom;
   const maxWh = Math.max(1, ...laps.map((lap) => Math.max(lap.wh ?? 0, lap.whAllowed ?? 0))) * 1.15;
@@ -128,15 +154,11 @@ function drawLapChart(carId) {
   const peaks = [];
   laps.forEach((lap, index) => {
     const cx = left + slot * (index + 0.5);
-    const over = lap.wh != null && lap.whAllowed != null && lap.wh > lap.whAllowed;
-    const fill = !lap.complete ? "fill-slate-400 dark:fill-slate-600" : over ? "fill-red-500" : "fill-emerald-500";
-    const title = `Lap ${lap.number}: ${lap.wh?.toFixed(1) ?? "—"} Wh used, ${lap.whAllowed?.toFixed(1) ?? "—"} Wh allowed, ` +
-      `${formatClock(lap.seconds)}, peak ${lap.peakCurrent?.toFixed(0) ?? "—"} A${lap.complete ? "" : " (partial)"}`;
 
-    out += `<g><title>${title}</title>`;
+    out += `<g><title>${lapTitle(lap)}</title>`;
     if (lap.wh != null) {
       const y = yWh(Math.max(0, lap.wh));
-      out += `<rect x="${cx - barW / 2}" y="${y}" width="${barW}" height="${top + plotH - y}" rx="2" class="${fill}" />`;
+      out += `<rect x="${cx - barW / 2}" y="${y}" width="${barW}" height="${top + plotH - y}" rx="2" class="${lapBarClass(lap)}" />`;
     }
     if (lap.whAllowed != null) {
       const y = yWh(lap.whAllowed);
@@ -151,8 +173,8 @@ function drawLapChart(carId) {
     out += `<polyline points="${peaks.map(([x, y]) => `${x},${y}`).join(" ")}" fill="none" stroke-width="1.5" class="stroke-amber-500" />`;
   }
   for (const [x, y, amps] of peaks) {
-    const tone = amps > PEAK_CURRENT_HIGH ? "fill-red-500" : amps > PEAK_CURRENT_OK ? "fill-amber-500" : "fill-emerald-500";
-    out += `<circle cx="${x}" cy="${y}" r="3.5" stroke-width="1.5" class="${tone} stroke-white dark:stroke-slate-900" />`;
+    const fill = PEAK_CURRENT_CLASSES[levelTone(amps, PEAK_CURRENT_OK, PEAK_CURRENT_HIGH)];
+    out += `<circle cx="${x}" cy="${y}" r="3.5" stroke-width="1.5" class="${fill} stroke-white dark:stroke-slate-900" />`;
   }
 
   svg.innerHTML = out;
@@ -195,15 +217,26 @@ function mapPoints(car) {
 // Fit the points in the canvas with the same scale on both axes.
 // Returns converters between GPS meters and canvas pixels
 function fitMapView(points, width, height) {
-  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
   for (const [x, y] of points) {
-    minX = Math.min(minX, x); maxX = Math.max(maxX, x);
-    minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+    minX = Math.min(minX, x);
+    maxX = Math.max(maxX, x);
+    minY = Math.min(minY, y);
+    maxY = Math.max(maxY, y);
   }
-  const pad = 16;
-  const scale = Math.min((width - 2 * pad) / Math.max(maxX - minX, 1), (height - 2 * pad) / Math.max(maxY - minY, 1));
-  const offsetX = (width - (maxX - minX) * scale) / 2;
-  const offsetY = (height - (maxY - minY) * scale) / 2;
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
+
+  const pad = 16; // px
+  // Spans under 1 m are treated as 1 m, so a single point doesn't zoom in forever
+  const scaleX = (width - 2 * pad) / Math.max(spanX, 1);
+  const scaleY = (height - 2 * pad) / Math.max(spanY, 1);
+  const scale = Math.min(scaleX, scaleY);
+  const offsetX = (width - spanX * scale) / 2;
+  const offsetY = (height - spanY * scale) / 2;
   // GPS Y points north, the canvas Y points down
   return {
     width,
@@ -222,9 +255,12 @@ function drawMap(carId) {
   const ratio = window.devicePixelRatio || 1; // || is like the ?? operator, but it also throws out 0
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
-  if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) {
-    canvas.width = Math.round(width * ratio);
-    canvas.height = Math.round(height * ratio);
+  const pixelWidth = Math.round(width * ratio);
+  const pixelHeight = Math.round(height * ratio);
+  // Setting the size clears the canvas, so only do it when the size changed
+  if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+    canvas.width = pixelWidth;
+    canvas.height = pixelHeight;
   }
   const ctx = canvas.getContext("2d");
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
@@ -244,9 +280,14 @@ function drawMap(carId) {
 
   // The auto lap line is part of the fit so it can't end up off the map.
   // Hold the view still while the line is dragged, so the line stays under the pointer
-  const line = car.autoLap.enabled ? car.autoLap.line ?? [] : [];
-  if (!car.mapDrag || !car.mapView) car.mapView = fitMapView(all.concat(line), width, height);
+  const showLine = car.autoLap.enabled && car.autoLap.line;
+  if (!car.mapDrag || !car.mapView) {
+    const fitPoints = showLine ? all.concat(car.autoLap.line) : all;
+    car.mapView = fitMapView(fitPoints, width, height);
+  }
   const { toCanvas } = car.mapView;
+
+  // A new line is placed once the map has a view to put it in
   if (car.autoLap.enabled && !car.autoLap.line) {
     car.autoLap.line = defaultAutoLapLine(car.mapView);
     if (autoLapSync) syncAutoLapLines(carId);
@@ -278,7 +319,10 @@ function drawMap(carId) {
     ctx.stroke();
   }
 
-  if (car.autoLap.enabled && car.autoLap.line) drawAutoLapLine(ctx, car.autoLap.line.map(([x, y]) => toCanvas(x, y)));
+  if (car.autoLap.enabled && car.autoLap.line) {
+    const ends = car.autoLap.line.map(([x, y]) => toCanvas(x, y));
+    drawAutoLapLine(ctx, ends);
+  }
 
   if (car.mapMode === "live") {
     // Show where both cars are, with this car on top
@@ -287,12 +331,14 @@ function drawMap(carId) {
       const position = carState(id).trail.at(-1);
       if (!position) continue;
       const [cx, cy] = toCanvas(position[0], position[1]);
+      const isThisCar = id === carId;
       // Each car's map sits inside its accent class, which sets --car
-      ctx.fillStyle = getComputedStyle(document.getElementById(id + "map") ?? canvas).getPropertyValue("--car");
-      ctx.strokeStyle = id === carId ? "white" : cssVar("--chart-grid");
+      const carMap = document.getElementById(id + "map") ?? canvas;
+      ctx.fillStyle = getComputedStyle(carMap).getPropertyValue("--car");
+      ctx.strokeStyle = isThisCar ? "white" : cssVar("--chart-grid");
       ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.arc(cx, cy, id === carId ? 7 : 5, 0, 2 * Math.PI);
+      ctx.arc(cx, cy, isThisCar ? 7 : 5, 0, 2 * Math.PI);
       ctx.fill();
       ctx.stroke();
     }
@@ -326,7 +372,8 @@ function drawMapHover(carId, ctx, points) {
   // Above the point, or below it near the top. Kept inside the map sideways
   const gap = 12;
   const left = clamp(cx - tip.offsetWidth / 2, 4, car.mapView.width - tip.offsetWidth - 4);
-  const top = cy - tip.offsetHeight - gap >= 0 ? cy - tip.offsetHeight - gap : cy + gap;
+  const topAbove = cy - tip.offsetHeight - gap;
+  const top = topAbove >= 0 ? topAbove : cy + gap;
   tip.style.left = left + "px";
   tip.style.top = top + "px";
 }
@@ -336,8 +383,9 @@ function drawAllMaps() {
 }
 
 function setMapMode(carId, mode) {
-  carState(carId).mapMode = mode;
-  carState(carId).mapHover = null;
+  const car = carState(carId);
+  car.mapMode = mode;
+  car.mapHover = null;
   document.querySelectorAll(`[data-car="${carId}"][data-map-mode]`).forEach((button) => {
     button.setAttribute("aria-pressed", String(button.dataset.mapMode === mode));
   });
@@ -386,8 +434,16 @@ function drawAutoLapLine(ctx, ends) {
 }
 
 function distanceToSegment([px, py], [x1, y1], [x2, y2]) {
-  const dx = x2 - x1, dy = y2 - y1;
-  const fraction = dx || dy ? clamp(((px - x1) * dx + (py - y1) * dy) / (dx * dx + dy * dy), 0, 1) : 0;
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lengthSquared = dx * dx + dy * dy;
+
+  // How far along the segment the closest point is, from 0 (the first end) to 1 (the second)
+  let fraction = 0;
+  if (lengthSquared > 0) {
+    fraction = clamp(((px - x1) * dx + (py - y1) * dy) / lengthSquared, 0, 1);
+  }
+
   return Math.hypot(px - (x1 + fraction * dx), py - (y1 + fraction * dy));
 }
 
@@ -402,6 +458,12 @@ function autoLapLineHit(carId, point) {
   return distanceToSegment(point, ends[0], ends[1]) <= LINE_HIT_SLOP ? "line" : null;
 }
 
+function lineHoverCursor(hit) {
+  if (hit === "line") return "grab";
+  if (hit != null) return "move"; // One of the ends
+  return "";
+}
+
 // Drag the middle of the line to move it, or an end to resize and turn it
 function setupAutoLapDragging(carId) {
   const canvas = document.getElementById(carId + "map");
@@ -410,7 +472,9 @@ function setupAutoLapDragging(carId) {
   // Pointer position in canvas pixels, kept inside the canvas so the line can't be lost off the edge
   const canvasPoint = (event) => {
     const rect = canvas.getBoundingClientRect();
-    return [clamp(event.clientX - rect.left, 0, rect.width), clamp(event.clientY - rect.top, 0, rect.height)];
+    const x = clamp(event.clientX - rect.left, 0, rect.width);
+    const y = clamp(event.clientY - rect.top, 0, rect.height);
+    return [x, y];
   };
 
   canvas.addEventListener("pointerdown", (event) => {
@@ -419,7 +483,11 @@ function setupAutoLapDragging(carId) {
     if (hit == null) return;
     event.preventDefault();
     canvas.setPointerCapture(event.pointerId);
-    car.mapDrag = { hit, start: car.mapView.toGps(...point), line: car.autoLap.line.map((end) => [...end]) };
+    car.mapDrag = {
+      hit, // Which part of the line is being dragged
+      start: car.mapView.toGps(...point), // Where the drag started, in GPS meters
+      line: car.autoLap.line.map((end) => [...end]), // The line before the drag
+    };
     canvas.style.cursor = "grabbing";
   });
 
@@ -427,13 +495,13 @@ function setupAutoLapDragging(carId) {
     const point = canvasPoint(event);
     const drag = car.mapDrag;
     if (!drag) {
-      const hit = autoLapLineHit(carId, point);
-      canvas.style.cursor = hit === "line" ? "grab" : hit != null ? "move" : "";
+      canvas.style.cursor = lineHoverCursor(autoLapLineHit(carId, point));
       return;
     }
     const [x, y] = car.mapView.toGps(...point);
     if (drag.hit === "line") {
-      const dx = x - drag.start[0], dy = y - drag.start[1];
+      const dx = x - drag.start[0];
+      const dy = y - drag.start[1];
       car.autoLap.line = drag.line.map(([lx, ly]) => [lx + dx, ly + dy]);
     } else {
       car.autoLap.line[drag.hit] = [x, y];
@@ -460,7 +528,8 @@ function setupAutoLapDragging(carId) {
   canvas.addEventListener("touchstart", (event) => {
     const rect = canvas.getBoundingClientRect();
     const touch = event.touches[0];
-    if (autoLapLineHit(carId, [touch.clientX - rect.left, touch.clientY - rect.top]) != null) event.preventDefault();
+    const point = [touch.clientX - rect.left, touch.clientY - rect.top];
+    if (autoLapLineHit(carId, point) != null) event.preventDefault();
   }, { passive: false });
 }
 
@@ -469,9 +538,10 @@ const MAP_HOVER_RADIUS = 16; // px, how close the pointer has to be to a point t
 
 function mapTipHtml(point) {
   const [, , amps, mph] = point;
+  const speed = mph != null ? mph.toFixed(1) : "—";
   const swatch = `<span class="inline-block size-2 rounded-full" style="background: ${currentColor(amps)}"></span>`;
   return `<div class="flex items-center gap-1.5">${swatch}<b>${amps.toFixed(1)}</b><span class="unit">A</span></div>` +
-    `<div><b>${mph != null ? mph.toFixed(1) : "—"}</b><span class="unit">mph</span></div>`;
+    `<div><b>${speed}</b><span class="unit">mph</span></div>`;
 }
 
 // Show the current and speed of the map point nearest the pointer
@@ -515,6 +585,7 @@ function setupMapHover(carId) {
 }
 
 
+//// Auto lap controls ////
 // Turn auto lapping on or off for a car. The manual lap buttons stay visible but are disabled while it's on
 function setAutoLap(carId, enabled) {
   const car = carState(carId);

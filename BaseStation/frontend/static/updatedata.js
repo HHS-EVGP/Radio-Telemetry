@@ -1,4 +1,3 @@
-// Initial state
 let eventSource = null;
 
 //// Telemetry ////
@@ -12,18 +11,23 @@ function updateDashboard(data, carId) {
   blinkLiveDot(carId);
 
   // The car sends its newest packet first and fills in the ones it couldn't deliver
-  // afterwards. Those go into the history, the readings stay on the newest packet
-  if (isLatePacket(car, data)) {
-    const crossedAt = autoLapCrossing(carId, updateMetrics(carId, data, true));
-    if (crossedAt !== undefined) autoLap(carId, crossedAt);
-    renderMetrics(carId);
-    updateLiveStatus();
-    drawMap(carId);
-    return;
+  // afterwards. Those only go into the history, the readings stay on the newest packet
+  const late = isLatePacket(car, data);
+  if (!late) {
+    car.lastPacket = data;
+    showReadings(carId, data);
+    updateGauges(carId, data);
   }
-  car.lastPacket = data;
 
-  // Set the content of each element
+  const crossedAt = autoLapCrossing(carId, updateMetrics(carId, data, late));
+  if (crossedAt !== undefined) autoLap(carId, crossedAt);
+  renderMetrics(carId);
+  updateLiveStatus();
+  drawMap(carId);
+}
+
+// Show a packet's values in the elements named after its fields
+function showReadings(carId, data) {
   for (const [field, decimals] of Object.entries(NUMERIC_FIELDS)) {
     let value = toNum(data[field]);
     if (field === "throttle" || field === "brake") value /= PEDAL_SCALE;
@@ -37,16 +41,8 @@ function updateDashboard(data, carId) {
     ? new Date(timestamp * 1000).toLocaleTimeString([], { hour12: false })
     : "—");
 
-  // Color and content of GPS fix status
   if (data.fix === true) setPill(carId + "fix", "GPS fix", "green");
   else setPill(carId + "fix", "No GPS fix", "red");
-
-  updateGauges(carId, data);
-  const crossedAt = autoLapCrossing(carId, updateMetrics(carId, data));
-  if (crossedAt !== undefined) autoLap(carId, crossedAt);
-  renderMetrics(carId);
-  updateLiveStatus();
-  drawMap(carId);
 }
 
 // The live pill holds the blinking dot, so only its text span is replaced
@@ -102,9 +98,6 @@ function updateReceiverStatus(status) {
 
 
 //// Timing ////
-// Last race status from the server, used to decide what the race buttons do
-let raceStatus = "Not Started";
-
 const STATUS_TONES = { "Running": "green", "Paused": "amber", "Finished": "gray", "Not Started": "gray" };
 
 function updateTiming(data) {
@@ -123,20 +116,18 @@ function updateTiming(data) {
   race.receivedAt = performance.now();
 
   // Shared race info
-  raceStatus = data.status;
   setPill("raceStatus", data.status, STATUS_TONES[data.status] ?? "gray");
   setText("raceTime", data.raceTime ?? "0:00.0");
   setText("raceRemaining", formatClock(RACE_SECONDS - (race.seconds ?? 0)));
   setWidth("raceProgress", (race.seconds ?? 0) / RACE_SECONDS * 100);
 
-  const started = raceStatus === "Running" || raceStatus === "Paused";
   const startStop = document.getElementById("raceStartStop");
-  if (startStop) startStop.textContent = started ? "Stop Race" : "Start Race";
+  if (startStop) startStop.textContent = raceActive() ? "Stop Race" : "Start Race";
 
   const pauseResume = document.getElementById("racePauseResume");
   if (pauseResume) {
-    pauseResume.textContent = raceStatus === "Paused" ? "Resume Race" : "Pause Race";
-    pauseResume.disabled = !started;
+    pauseResume.textContent = race.status === "Paused" ? "Resume Race" : "Pause Race";
+    pauseResume.disabled = !raceActive();
   }
 
   // Per car info
@@ -181,7 +172,10 @@ async function authenticate(code) {
   try {
     const response = await fetch("/auth", { method: "POST", body: code });
     const data = await response.json();
-    if (authError) authError.style.display = data.authed ? "none" : "block";
+    if (authError) {
+      authError.textContent = data.error ?? "";
+      authError.style.display = data.authed ? "none" : "block";
+    }
     showControls(data.authed === true);
   } catch (err) {
     console.error("Error authenticating:", err);
@@ -224,7 +218,7 @@ async function sendCommand(url, quiet = false) {
 }
 
 function raceStartStop() {
-  if (raceStatus === "Running" || raceStatus === "Paused") {
+  if (raceActive()) {
     if (confirm("Stop the race?")) sendCommand("/race/stop");
   } else {
     sendCommand("/race/start");
@@ -232,7 +226,7 @@ function raceStartStop() {
 }
 
 function racePauseResume() {
-  sendCommand(raceStatus === "Paused" ? "/race/resume" : "/race/pause");
+  sendCommand(race.status === "Paused" ? "/race/resume" : "/race/pause");
 }
 
 // Returns true if the lap change succeeded. timestamp is the car time of the lap, or null for now
@@ -249,6 +243,28 @@ async function autoLap(carId, timestamp) {
   if (await changeLap(carId, "plus", true, timestamp)) flashLapButton(carId);
 }
 
+
+//// Page setup ////
+// Fill in the page text and marks that come from config.js
+function applyConfig() {
+  const text = {
+    raceLength: formatClock(RACE_SECONDS),
+    budgetWh: BUDGET_WH,
+    budgetAh: BUDGET_AH,
+    vocWarning: VOC_WARNING,
+    rWarning: R_WARNING,
+    mapCurrentMin: String(MAP_CURRENT_MIN).replace("-", "−"),
+    mapCurrentMax: MAP_CURRENT_MAX,
+  };
+  document.querySelectorAll("[data-config]").forEach((elem) => {
+    elem.textContent = text[elem.dataset.config];
+  });
+
+  // The budget marks on the projection meters, which run to PROJECTION_MAX percent
+  document.querySelectorAll("[id$='projWhMark'], [id$='projAhMark']").forEach((mark) => {
+    mark.style.left = 100 / PROJECTION_MAX * 100 + "%";
+  });
+}
 
 //// Theme ////
 function toggleTheme() {
@@ -308,6 +324,7 @@ document.addEventListener("DOMContentLoaded", () => {
   // Every car on the page gets its state, so the maps and charts can draw before data arrives
   document.querySelectorAll("canvas[id$='map']").forEach((canvas) => carState(canvas.id.slice(0, -"map".length)));
 
+  applyConfig();
   buildSpeedTicks();
   buildCurrentLegends();
   Object.keys(cars).forEach(drawLapChart);

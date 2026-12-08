@@ -167,7 +167,11 @@ function percentile(values, fraction) {
 function updateBattery(batt, data) {
   const voc = toNum(data.restVoltage);
   const r = toNum(data.resistance);
-  if (!Number.isFinite(voc) || !Number.isFinite(r) || (voc === batt.voc && r === batt.r)) return;
+  if (!Number.isFinite(voc) || !Number.isFinite(r)) return;
+
+  const isNewEstimate = voc !== batt.voc || r !== batt.r;
+  if (!isNewEstimate) return;
+
   batt.voc = voc;
   batt.r = r;
   const low = voc < VOC_WARNING || r > R_WARNING;
@@ -231,6 +235,11 @@ function bestLap(car) {
   return best;
 }
 
+// True if race time t is during a completed lap
+function isDuringLap(lap, t) {
+  return t >= lap.startT && t < lap.startT + lap.seconds;
+}
+
 // Typical lap length in miles, the median of the last few complete laps
 function lapMiles(car) {
   const miles = car.laps
@@ -258,6 +267,9 @@ function updateLaps(carId, laps, lastLapAt) {
 
   if (laps === car.lapCount) return;
 
+  // A lap- can only be undone here if this page saw that lap finish
+  const sawLastLap = car.laps.length > 0 && car.laps.at(-1).number === car.lapCount;
+
   if (laps === car.lapCount + 1) {
     // Lap+: the normal case
     // The mark can be earlier than the newest data, so map points after it go to the new lap
@@ -267,9 +279,8 @@ function updateLaps(carId, laps, lastLapAt) {
     finishLap(car, markT);
     car.lap = startLap(car, markT, true);
     car.lap.points = pointsAfter;
-  } else if (laps === car.lapCount - 1 && car.laps.length && car.laps.at(-1).number === car.lapCount) {
+  } else if (laps === car.lapCount - 1 && sawLastLap) {
     // Lap- undoes the last lap mark, so join that lap back onto the current one
-    // (only if this page saw that lap finish, otherwise fall through to the else below)
     const undone = car.laps.pop();
     car.lap = {
       startT: undone.startT,
@@ -295,7 +306,8 @@ let autoLapSync = false;
 
 // Copy one car's auto lap line to every other car. If it doesn't have a line yet, it takes another car's
 function syncAutoLapLines(carId) {
-  const line = carState(carId).autoLap.line ?? Object.values(cars).find((car) => car.autoLap.line)?.autoLap.line;
+  const carWithLine = Object.values(cars).find((car) => car.autoLap.line);
+  const line = carState(carId).autoLap.line ?? carWithLine?.autoLap.line;
   if (!line) return;
   for (const car of Object.values(cars)) {
     car.autoLap.line = line.map((end) => [...end]);
@@ -335,11 +347,16 @@ function loadAutoLap() {
 function autoLapCrossing(carId, trackPoint) {
   const car = carState(carId);
   const auto = car.autoLap;
-  if (!trackPoint || !auto.enabled || !auto.line || race.status !== "Running" || car.dataT == null) return undefined;
+  if (!trackPoint) return undefined; // No GPS fix
+  if (!auto.enabled || !auto.line) return undefined;
+  if (race.status !== "Running" || car.dataT == null) return undefined;
 
   const index = car.track.lastIndexOf(trackPoint);
   if (index < 0) return undefined;
-  for (const [from, to] of [[car.track[index - 1], trackPoint], [trackPoint, car.track[index + 1]]]) {
+
+  const stepIn = [car.track[index - 1], trackPoint];
+  const stepOut = [trackPoint, car.track[index + 1]];
+  for (const [from, to] of [stepIn, stepOut]) {
     if (!from || !to) continue;
     // A step across a gap in the data (a blackout that hasn't been filled in yet) cuts
     // across the track, so it can't show where the car went
@@ -389,10 +406,14 @@ function updateMetrics(carId, data, late = false) {
     updateBattery(car.batt, data);
   }
 
-  // A late packet only has its own energy total to go by
-  const recentWh = late ? (Number.isFinite(wh) ? wh : null) : car.wh;
+  // A late packet only has its own energy total to go by. The live total is kept through
+  // packets that are missing it
+  let recentWh = car.wh;
+  if (late) recentWh = Number.isFinite(wh) ? wh : null;
+
   if (running && recentWh != null) {
-    insertByTime(car.recent, { t, wh: recentWh, distance: Number.isFinite(distance) ? distance : null }, (entry) => entry.t);
+    const entry = { t, wh: recentWh, distance: Number.isFinite(distance) ? distance : null };
+    insertByTime(car.recent, entry, (item) => item.t);
     const newestT = car.recent.at(-1).t;
     while (car.recent[0].t < newestT - RECENT_SECONDS) car.recent.shift();
   }
@@ -403,7 +424,9 @@ function updateMetrics(carId, data, late = false) {
   const hasPosition = data.fix === true && Number.isFinite(x) && Number.isFinite(y);
   // Map points are [x, y, current, speed, timestamp]. Speed and timestamp are null when
   // missing (and missing in laps saved before they were added)
-  const point = [x, y, Number.isFinite(current) ? current : 0, Number.isFinite(speed) ? speed : null, pointTime];
+  const pointCurrent = Number.isFinite(current) ? current : 0;
+  const pointSpeed = Number.isFinite(speed) ? speed : null;
+  const point = [x, y, pointCurrent, pointSpeed, pointTime];
   const trackPoint = [x, y, pointTime];
   if (hasPosition) {
     insertByTime(car.track, trackPoint, (entry) => entry[2]);
@@ -418,7 +441,7 @@ function updateMetrics(carId, data, late = false) {
   } else if (running && hasPosition) {
     // A late packet from before the current lap started fills in the map of the lap it
     // was recorded in (if that lap still has its map points)
-    const lap = car.laps.find((rec) => rec.points && t >= rec.startT && t < rec.startT + rec.seconds);
+    const lap = car.laps.find((rec) => rec.points && isDuringLap(rec, t));
     if (lap) insertByTime(lap.points, point, (entry) => entry[4]);
   }
 
@@ -426,7 +449,18 @@ function updateMetrics(carId, data, late = false) {
 }
 
 function budgetTone(percent) {
-  return percent > 105 ? "red" : percent > 100 ? "amber" : "green";
+  return levelTone(percent, 100, OVER_BUDGET_PERCENT);
+}
+
+// Pace advice pill text and tone, from the recent speed vs. the target speed
+function paceAdvice(active, target, speed) {
+  if (!active) return ["Waiting for race", "gray"];
+  if (target == null || speed == null) return ["Measuring pace…", "gray"];
+
+  const diff = speed - target;
+  if (Math.abs(diff) < ON_PACE_MPH) return ["On pace", "green"];
+  if (diff > 0) return [`Ease off ${diff.toFixed(1)} mph`, diff > FAR_OVER_PACE_MPH ? "red" : "amber"];
+  return [`Room to push ${(-diff).toFixed(1)} mph`, "green"];
 }
 
 function renderMetrics(carId) {
@@ -439,21 +473,21 @@ function renderMetrics(carId) {
 
   // Linear projections of energy and amp hours to the end of the race
   const projWh = ready && car.wh != null ? car.wh / t * RACE_SECONDS : null;
-  const projPct = projWh != null ? projWh / BUDGET_WH * 100 : null;
+  const projWhPct = projWh != null ? projWh / BUDGET_WH * 100 : null;
+  const projWhTone = projWhPct != null ? budgetTone(projWhPct) : null;
   setNum(carId + "projWh", projWh, 0);
-  setNum(carId + "projWhPct", projPct, 0);
-  setNum(carId + "pitEnergy", projPct, 0);
-  setWidth(carId + "projWhBar", projPct / PROJECTION_MAX * 100);
-  const projTone = projPct == null ? null : budgetTone(projPct);
-  setTone(document.getElementById(carId + "projWhBar"), BG_TONES, projTone ?? "green");
-  setTone(document.getElementById(carId + "pitEnergy"), TEXT_TONES, projTone);
-  setTone(document.getElementById(carId + "projWhPct"), TEXT_TONES, projTone);
+  setNum(carId + "projWhPct", projWhPct, 0);
+  setNum(carId + "pitEnergy", projWhPct, 0);
+  setWidth(carId + "projWhBar", projWhPct / PROJECTION_MAX * 100);
+  setTone(document.getElementById(carId + "projWhBar"), BG_TONES, projWhTone ?? "green");
+  setTone(document.getElementById(carId + "pitEnergy"), TEXT_TONES, projWhTone);
+  setTone(document.getElementById(carId + "projWhPct"), TEXT_TONES, projWhTone);
 
   const projAh = ready && car.ampHrs != null ? car.ampHrs / t * RACE_SECONDS : null;
-  const ahPct = projAh != null ? projAh / BUDGET_AH * 100 : NaN;
+  const projAhPct = projAh != null ? projAh / BUDGET_AH * 100 : null;
   setNum(carId + "estEndAmpHrs", projAh, 2);
-  setWidth(carId + "projAhBar", ahPct / PROJECTION_MAX * 100);
-  setTone(document.getElementById(carId + "projAhBar"), BG_TONES, budgetTone(ahPct));
+  setWidth(carId + "projAhBar", projAhPct / PROJECTION_MAX * 100);
+  setTone(document.getElementById(carId + "projAhBar"), BG_TONES, budgetTone(projAhPct));
 
   // Power and speed vs. what the budget allows
   const rates = active ? recentRates(car) : { power: null, speed: null };
@@ -464,30 +498,23 @@ function renderMetrics(carId) {
   setWidth(carId + "powerBar", rates.power / POWER_MAX * 100);
   const powerMark = document.getElementById(carId + "powerMark");
   if (powerMark) {
-    powerMark.style.left = clamp((allowed ?? 0) / POWER_MAX * 100, 0, 100) + "%";
+    powerMark.style.left = toPercent(allowed / POWER_MAX * 100) + "%";
     powerMark.hidden = allowed == null;
   }
-  setTone(document.getElementById(carId + "powerBar"), BG_TONES,
-    rates.power != null && allowed != null && rates.power > allowed * 1.05 ? "red" : "green");
+  const overPower = rates.power != null && allowed != null && rates.power / allowed * 100 > OVER_BUDGET_PERCENT;
+  setTone(document.getElementById(carId + "powerBar"), BG_TONES, overPower ? "red" : "green");
 
   // Update the speed target
-  setNum(carId + "targetSpeed", target, 1);
   const miles = lapMiles(car);
-  setText(carId + "targetLapTime", target > 0 && miles != null ? formatLapTime(miles / target * 3600) : "—");
+  const targetLapTime = target > 0 && miles != null ? formatLapTime(miles / target * 3600) : null;
+  setNum(carId + "targetSpeed", target, 1);
+  setText(carId + "targetLapTime", targetLapTime);
   setNum(carId + "targetSpeedGauge", target, 1);
   setNum(carId + "recentSpeed", rates.speed, 1);
   updateSpeedTarget(carId, target); // Update the visual
 
-  if (!active) {
-    setPill(carId + "paceAdvice", "Waiting for race", "gray");
-  } else if (target == null || rates.speed == null) {
-    setPill(carId + "paceAdvice", "Measuring pace…", "gray");
-  } else {
-    const diff = rates.speed - target;
-    if (Math.abs(diff) < ON_PACE_MPH) setPill(carId + "paceAdvice", "On pace", "green");
-    else if (diff > 0) setPill(carId + "paceAdvice", `Ease off ${diff.toFixed(1)} mph`, diff > 2 ? "red" : "amber");
-    else setPill(carId + "paceAdvice", `Room to push ${(-diff).toFixed(1)} mph`, "green");
-  }
+  const [adviceText, adviceTone] = paceAdvice(active, target, rates.speed);
+  setPill(carId + "paceAdvice", adviceText, adviceTone);
 
   // Update the battery warning on the page
   const status = batteryStatus(car.batt);

@@ -2,20 +2,31 @@ import time
 import math
 import random
 
-from station import CARS, publish_telemetry, refresh_receiver_status
+from common import CARS
+from station import publish_telemetry, refresh_receiver_status
 
 # Sends fake but plausible telemetry for each car driving laps of an oval track
 # Data is only published to the dashboard, nothing is saved to the database
 RATE = 5  # Packets per second per car, like the real cars
 LAP_LENGTH = 900  # Meters
-TRACK_WIDTH, TRACK_HEIGHT = 200, 60  # Half the size of the oval, in meters
-GPS_ORIGIN_X, GPS_ORIGIN_Y = -8574000, 4705000  # Where the track is on the map, in meters
+TRACK_WIDTH = 200  # Half the size of the oval, in meters
+TRACK_HEIGHT = 60
+GPS_ORIGIN_X = -8574000  # Where the track is on the map, in meters
+GPS_ORIGIN_Y = 4705000
 METERS_PER_MILE = 1609.34
 
 
 def new_car():
-    return {"lap": random.random(), "distance": 0.0, "ampHrs": 0.0, "wattHrs": 0.0,
-            "motorTemp": 25.0, "restVoltage": None, "resistance": None, "battTimer": 0.0}
+    return {
+        "lap": random.random(),  # Fraction of the way around the track, so the cars start apart
+        "distance": 0.0,
+        "ampHrs": 0.0,
+        "wattHrs": 0.0,
+        "motorTemp": 25.0,
+        "restVoltage": None,
+        "resistance": None,
+        "battTimer": 0.0,
+    }
 
 
 def step(car_id, car, dt):
@@ -49,6 +60,9 @@ def step(car_id, car, dt):
         car["restVoltage"] = rest_voltage
         car["resistance"] = resistance
 
+    # Compass heading of the direction the car is moving (counterclockwise around the oval)
+    heading = math.degrees(math.atan2(-TRACK_WIDTH * math.sin(angle), TRACK_HEIGHT * math.cos(angle))) % 360
+
     return {
         "id": car_id,
         "timestamp": time.time(),
@@ -73,8 +87,7 @@ def step(car_id, car, dt):
         "ambientTemp": 22.0,
         "roll": 6 * corner,
         "pitch": 0.0,
-        # Compass heading of the direction the car is moving (counterclockwise around the oval)
-        "heading": math.degrees(math.atan2(-TRACK_WIDTH * math.sin(angle), TRACK_HEIGHT * math.cos(angle))) % 360,
+        "heading": heading,
         "altitude": 50.0,
     }
 
