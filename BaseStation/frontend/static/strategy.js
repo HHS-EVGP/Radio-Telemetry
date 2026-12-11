@@ -517,8 +517,9 @@ function budgetTone(percent) {
 }
 
 // Pace advice pill text and tone, from the last lap's speed vs. the target speed
-function paceAdvice(active, target, speed) {
+function paceAdvice(active, lapCount, target, speed) {
   if (!active) return ["Waiting for race", "gray"];
+  if (!lapCount) return ["Waiting for first lap", "gray"];
   if (!Number.isFinite(target) || !Number.isFinite(speed)) return ["Measuring pace…", "gray"];
 
   const diff = speed - target;
@@ -580,7 +581,7 @@ function renderMetrics(carId) {
 
   // Without the lap's distance, the fit gives the speed that goes with the lap's power
   const lapSpeed = rates.speed ?? targetSpeed(rates.power);
-  const [adviceText, adviceTone] = paceAdvice(active, target, lapSpeed);
+  const [adviceText, adviceTone] = paceAdvice(active, car.lapCount, target, lapSpeed);
   setPill(carId + "paceAdvice", adviceText, adviceTone);
 
   // Update the battery warning on the page
