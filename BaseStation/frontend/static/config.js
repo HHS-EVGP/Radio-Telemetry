@@ -4,7 +4,7 @@ const BUDGET_WH = 590; // Both 2026 races had the battery voltage collapse at ab
 const BUDGET_AH = 13;
 const WH_PER_MILE_SLOPE = 1.87; // Clean laps: Wh per mile = 1.87 * mph - 1.6
 const WH_PER_MILE_INTERCEPT = -1.6;
-const RECENT_SECONDS = 120; // Window for "last 2 minutes" power and speed
+const RECENT_SECONDS = 180; // Energy and distance history kept for finding the totals at a lap mark
 const MIN_PROJECTION_SECONDS = 30; // Period to not give projections because they are too noisy
 const ON_PACE_MPH = 0.5; // Speed difference from the target that still counts as on pace
 const FAR_OVER_PACE_MPH = 2; // Going this much faster than the target turns the pace advice red
@@ -23,7 +23,8 @@ const PEDAL_SCALE = 10; // The car sends pedals as 0 to 1000, this makes them a 
 const TEMP_MAX = 80; // °C, end of the temperature bars
 const HOT_TEMP = 50; // °C, temperatures above this turn red
 const WARM_TEMP = 40;
-const DISCONNECTED_TEMP = -50; // Unplugged thermistors read about -273
+// Unplugged thermistors may float, which the car catches, but it is good to be safe on this side too
+const DISCONNECTED_TEMP = -10;
 const PEAK_CURRENT_OK = 30; // A, lap peak currents (98th percentile) above these are harsh on the battery
 const PEAK_CURRENT_HIGH = 40;
 const MAP_CURRENT_MAX = 40; // A, red end of the map colors
@@ -32,6 +33,7 @@ const BRAKE_ON = 5; // Percent of brake that counts as braking
 const CURRENT_ON = 5; // A drawn while braking that counts as "braking under power"
 const STALE_SECONDS = 3; // Seconds without a packet before a car shows as stale
 const OFFLINE_SECONDS = 30;
+const STREAM_TIMEOUT_SECONDS = 5; // Seconds without any event from the server before reconnecting
 const TRACK_POINTS = 3000; // GPS points kept for the map outline
 const TRAIL_POINTS = 150; // GPS points shown on the live map when no race is running
 const CHART_LAPS = 15; // Laps shown in the lap energy chart

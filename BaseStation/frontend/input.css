@@ -73,6 +73,11 @@
     @apply pointer-events-none absolute z-10 rounded-lg bg-white/95 px-2 py-1 num text-xs whitespace-nowrap shadow-md ring-1 ring-slate-200 backdrop-blur dark:bg-slate-900/95 dark:ring-slate-700;
   }
 
+  /* The lap shown on the track map (Last lap and Best lap views), in the top right corner */
+  .map-badge {
+    @apply pointer-events-none absolute top-2 right-2 rounded-lg bg-white/85 px-2 py-1 num text-xs whitespace-nowrap shadow-sm backdrop-blur dark:bg-slate-900/85;
+  }
+
   .card {
     @apply rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900;
   }

@@ -1,4 +1,5 @@
 let eventSource = null;
+let lastEventAt = 0; // performance.now() of the last event from the server
 
 //// Telemetry ////
 // Function to update the page when new data comes
@@ -118,15 +119,15 @@ function updateTiming(data) {
   updateReceiverStatus(data.receiver);
   showServerErrorWarn(data.serverError ?? null);
 
+  race.status = data.status;
+  race.seconds = data.raceSeconds ?? null;
+  race.receivedAt = performance.now();
+
   // A different race started (or the page just opened)
   if ((data.raceStartedAt ?? null) !== race.startedAt) {
     race.startedAt = data.raceStartedAt ?? null;
     resetMetrics(race.startedAt);
   }
-
-  race.status = data.status;
-  race.seconds = data.raceSeconds ?? null;
-  race.receivedAt = performance.now();
 
   // Shared race info
   setPill("raceStatus", data.status, STATUS_TONES[data.status] ?? "gray");
@@ -295,6 +296,7 @@ function connectSSE() {
   }
 
   eventSource = new EventSource("/stream");
+  lastEventAt = performance.now();
 
   // Hide the server warning if we establish a connection
   eventSource.onopen = function () {
@@ -303,6 +305,7 @@ function connectSSE() {
 
   // Update the dashboard when we get telemetry data
   eventSource.addEventListener("telemetry", function (event) {
+    lastEventAt = performance.now();
     try {
       const data = JSON.parse(event.data);
       updateDashboard(data, data.id);
@@ -313,6 +316,7 @@ function connectSSE() {
 
   // Update the timer when we get timing data
   eventSource.addEventListener("timing", function (event) {
+    lastEventAt = performance.now();
     try {
       const data = JSON.parse(event.data);
       updateTiming(data);
@@ -325,6 +329,15 @@ function connectSSE() {
   eventSource.onerror = function (err) {
     showServerWarn(true);
   };
+}
+
+// The server sends timing events several times a second, so a quiet stream has stalled
+// without closing (which never fires onerror). Reconnect instead of showing old data
+function checkStream() {
+  if (performance.now() - lastEventAt < STREAM_TIMEOUT_SECONDS * 1000) return;
+  console.warn("No events from the server, reconnecting");
+  showServerWarn(true);
+  connectSSE();
 }
 
 // Start Server-Sent Events connection
@@ -364,5 +377,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
   window.addEventListener("resize", drawAllMaps);
   setInterval(updateLiveStatus, 1000);
+  setInterval(checkStream, 1000);
   setInterval(saveMetrics, 5000);
 });

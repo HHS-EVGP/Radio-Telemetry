@@ -310,6 +310,9 @@ const float adcMaxReading = 32767.0;  // Highest raw reading of the ADCs
 const float steinhartA = 1.009249522e-03;
 const float steinhartB = 2.378405444e-04;
 const float steinhartC = 2.019202697e-07;
+// Readings outside this range (°C) are treated as no thermistor, since an unplugged thermistor sometimes floats
+const float thermistorMinC = -10;
+const float thermistorMaxC = 150;
 
 // Pedal calibration: raw ADC readings at each end of the pedal's travel
 const long throttleRawMin = 0;
@@ -352,7 +355,12 @@ float thermistor(float rawReading)
   float logR = logf(resistance);
   float kelvin = 1.0f / (steinhartA + steinhartB * logR + steinhartC * powf(logR, 3));
 
-  return kelvin - 273.15; // Convert to Celsius
+  float celsius = kelvin - 273.15;
+  if (celsius < thermistorMinC || celsius > thermistorMaxC)
+  {
+    return NAN;
+  }
+  return celsius;
 }
 
 // Scale a raw pedal reading to 0 (released) through 1000 (fully pressed)

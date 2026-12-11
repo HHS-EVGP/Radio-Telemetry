@@ -21,6 +21,8 @@
   <!-- Settings shared with the Python code (BaseStation/common.py) -->
   <script>
     const LATE_PACKET_MAX = {{ late_packet_max | tojson }};
+    const LATE_PACKET_RESYNC = {{ late_packet_resync | tojson }};
+    const LATE_PACKET_RESYNC_STEP = {{ late_packet_resync_step | tojson }};
   </script>
   <!--Each javascript file is executed in order, so later files can use objects from earlier ones-->
   <script src="{{ url_for('static', filename='config.js') }}"></script>
@@ -153,8 +155,8 @@
             <p class="stat-label">mph</p>
           </div>
           <div class="tile max-sm:p-2.5">
-            <p class="stat-label">Last 2 min</p>
-            <p class="tile-value"><span id="{{ car_id }}recentSpeed">—</span></p>
+            <p class="stat-label">Last lap</p>
+            <p class="tile-value"><span id="{{ car_id }}lastLapSpeed">—</span></p>
             <p class="stat-label">mph</p>
           </div>
         </div>
@@ -180,8 +182,8 @@
 
       <div>
         <div class="meter-head">
-          <p class="meter-label">Power, last 2 min vs. allowed</p>
-          <p class="meter-reading"><span id="{{ car_id }}powerRecent" class="text-xl font-bold">—</span><span class="unit">/ <span id="{{ car_id }}powerAllowed">—</span> W</span></p>
+          <p class="meter-label">Power, last lap vs. allowed</p>
+          <p class="meter-reading"><span id="{{ car_id }}powerLastLap" class="text-xl font-bold">—</span><span class="unit">/ <span id="{{ car_id }}powerAllowed">—</span> W</span></p>
         </div>
         {{ meter(car_id ~ "powerBar", car_id ~ "powerMark", "h-3.5") }}
       </div>
@@ -242,6 +244,8 @@
       <canvas id="{{ car_id }}map" class="aspect-4/3 w-full rounded-xl bg-slate-100 dark:bg-slate-950/60"></canvas>
       <!-- Current and speed at the point under the pointer, placed by visuals.js -->
       <div id="{{ car_id }}mapTip" class="map-tip" hidden></div>
+      <!-- Number, time, and energy of the lap shown in the Last lap and Best lap views, filled in by visuals.js -->
+      <div id="{{ car_id }}mapLap" class="map-badge" hidden></div>
       <!-- Automatic lapping, only for authenticated clients. The line is drawn and dragged by visuals.js -->
       <div class="raceControls map-controls" style="display: none;">
         <label class="flex cursor-pointer items-center gap-2 font-medium" title="Drag the line across the track. Drag its ends to resize it.">

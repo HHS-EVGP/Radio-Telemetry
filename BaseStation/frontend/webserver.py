@@ -12,7 +12,8 @@ import json
 
 from flask_sse import sse
 
-from BaseStation.common import BASE_DIR, CARS, DB_PATH, REDIS_URL, RECEIVER_STATUS_KEY, LATE_PACKET_MAX
+from BaseStation.common import (BASE_DIR, CARS, DB_PATH, REDIS_URL, RECEIVER_STATUS_KEY,
+                                LATE_PACKET_MAX, LATE_PACKET_RESYNC, LATE_PACKET_RESYNC_STEP)
 
 app = Flask(__name__)
 
@@ -419,7 +420,8 @@ def lap_control(car_id, delta):
 
 @app.route("/")
 def dashboard():
-    return render_template("dashboard.html", cars=CARS, late_packet_max=LATE_PACKET_MAX)
+    return render_template("dashboard.html", cars=CARS, late_packet_max=LATE_PACKET_MAX,
+                           late_packet_resync=LATE_PACKET_RESYNC, late_packet_resync_step=LATE_PACKET_RESYNC_STEP)
 
 
 ## Periodic timing broadcast ##
@@ -444,13 +446,21 @@ def record_telemetry(message):
         timestamp = data.get("timestamp")
         latest = latest_telemetry.get(data["id"])
 
-        # Packets older than the newest one are from the car's backlog, so they're skipped
+        # Packets older than the newest one are from the car's backlog, so they're skipped.
+        # Like isLatePacket in strategy.js, late packets that keep counting up are live instead
         if latest and timestamp is not None and latest["timestamp"] is not None:
             behind = latest["timestamp"] - timestamp
             if 0 < behind < LATE_PACKET_MAX:
-                return
+                run = latest["late_run"]
+                if run and run[1] < timestamp <= run[1] + LATE_PACKET_RESYNC_STEP:
+                    run[1] = timestamp
+                else:
+                    run = latest["late_run"] = [timestamp, timestamp]
+                if run[1] - run[0] < LATE_PACKET_RESYNC:
+                    return
 
-        latest_telemetry[data["id"]] = {"timestamp": timestamp, "received": time.time()}
+        # late_run is [first, last] car times of the late packets in a row that count up
+        latest_telemetry[data["id"]] = {"timestamp": timestamp, "received": time.time(), "late_run": None}
     except (ValueError, KeyError, TypeError):
         pass
 

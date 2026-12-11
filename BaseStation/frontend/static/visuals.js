@@ -208,10 +208,28 @@ function buildCurrentLegends() {
   });
 }
 
+// The completed lap the map is showing, or null in the live view
+function mapLap(car) {
+  if (car.mapMode === "last") return car.laps.at(-1) ?? null;
+  if (car.mapMode === "best") return bestLap(car);
+  return null;
+}
+
 function mapPoints(car) {
-  if (car.mapMode === "last") return car.laps.at(-1)?.points ?? [];
-  if (car.mapMode === "best") return bestLap(car)?.points ?? [];
+  if (car.mapMode !== "live") return mapLap(car)?.points ?? [];
   return raceActive() && car.lap?.points.length ? car.lap.points : car.trail;
+}
+
+// Lap number, time, and energy in the corner of the map, for the Last lap and Best lap views
+function updateMapLapBadge(carId) {
+  const badge = document.getElementById(carId + "mapLap");
+  if (!badge) return;
+  const lap = mapLap(carState(carId));
+  badge.hidden = lap == null;
+  if (!lap) return;
+  const energy = lap.wh != null ? lap.wh.toFixed(1) : "—";
+  const partial = lap.complete ? "" : ` <span class="text-muted">(partial)</span>`;
+  badge.innerHTML = `<b>Lap ${lap.number}</b> · ${formatLapTime(lap.seconds)} · ${energy}<span class="unit">Wh</span>${partial}`;
 }
 
 // Fit the points in the canvas with the same scale on both axes.
@@ -265,6 +283,7 @@ function drawMap(carId) {
   const ctx = canvas.getContext("2d");
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
   ctx.clearRect(0, 0, width, height);
+  updateMapLapBadge(carId);
 
   const points = mapPoints(car);
   const all = car.track.concat(points);
@@ -290,6 +309,7 @@ function drawMap(carId) {
   // A new line is placed once the map has a view to put it in
   if (car.autoLap.enabled && !car.autoLap.line) {
     car.autoLap.line = defaultAutoLapLine(car.mapView);
+    car.autoLap.lineRace = currentLineRace();
     if (autoLapSync) syncAutoLapLines(carId);
   }
 
@@ -506,6 +526,7 @@ function setupAutoLapDragging(carId) {
     } else {
       car.autoLap.line[drag.hit] = [x, y];
     }
+    car.autoLap.lineRace = currentLineRace();
     if (autoLapSync) {
       syncAutoLapLines(carId);
       drawAllMaps();
