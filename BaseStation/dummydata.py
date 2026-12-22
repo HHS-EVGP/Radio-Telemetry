@@ -1,16 +1,18 @@
+import sqlite3
 import time
 import math
 import random
 
 from common import CARS
-from station import publish_telemetry, refresh_receiver_status
+from station import open_database, publish_telemetry, refresh_receiver_status, save_packet
 
-# Sends fake but plausible telemetry for each car driving laps of an oval track
-# Data is only published to the dashboard, nothing is saved to the database
+# This file Sends fake but plausible telemetry for each car driving laps of an oval track
+
+SAVE = False # Whether or not to save data to a database to test database functions
 RATE = 5  # Packets per second per car, like the real cars
 LAP_LENGTH = 900  # Meters
-TRACK_WIDTH = 200  # Half the size of the oval, in meters
-TRACK_HEIGHT = 60
+TRACK_WIDTH = 50  # Half the size of the oval, in meters
+TRACK_HEIGHT = 20
 GPS_ORIGIN_X = -8574000  # Where the track is on the map, in meters
 GPS_ORIGIN_Y = 4705000
 METERS_PER_MILE = 1609.34
@@ -93,12 +95,21 @@ def step(car_id, car, dt):
 
 
 def main():
+    if SAVE:
+        open_database()
+
     cars = {car_id: new_car() for car_id in CARS}
     while True:
         # Report a healthy receiver, so the dashboard doesn't warn that station.py isn't running
         refresh_receiver_status()
         for car_id, car in cars.items():
-            publish_telemetry(step(car_id, car, 1 / RATE))
+            data = step(car_id, car, 1 / RATE)
+            if SAVE:
+                try:
+                    save_packet(car_id, data)
+                except sqlite3.Error as e:
+                    print("Error saving packet:", e)
+            publish_telemetry(data)
         time.sleep(1 / RATE)
 
 
