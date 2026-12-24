@@ -4,16 +4,12 @@ const BUDGET_WH = 590; // Both 2026 races had the battery voltage collapse at ab
 const BUDGET_AH = 13;
 const WH_PER_MILE_SLOPE = 1.87; // Clean laps: Wh per mile = 1.87 * mph - 1.6
 const WH_PER_MILE_INTERCEPT = -1.6;
-const RECENT_SECONDS = 180; // Energy and distance history kept for finding the totals at a lap mark
 const MIN_PROJECTION_SECONDS = 30; // Period to not give projections because they are too noisy
 const ON_PACE_MPH = 0.5; // Speed difference from the target that still counts as on pace
 const FAR_OVER_PACE_MPH = 2; // Going this much faster than the target turns the pace advice red
 const OVER_BUDGET_PERCENT = 105; // Percent of the energy budget or allowed power that shows red (over 100 is amber)
 
-// Battery collapse warning (gave 7-10 minutes warning in both 2026 races)
-// The car estimates restVoltage and resistance from the voltage sag under load every 30 seconds
-const VOC_WARNING = 47.5; // Volts, estimated open circuit voltage
-const R_WARNING = 0.14; // Ohms, estimated pack + wiring resistance
+// The battery warning (VOC_WARNING, R_WARNING) is decided by the server (webserver.py), and base.html defines them for the page text
 
 // Display ranges
 const SPEED_MAX = 35; // mph, end of the speedometer
@@ -34,11 +30,8 @@ const CURRENT_ON = 5; // A drawn while braking that counts as "braking under pow
 const STALE_SECONDS = 3; // Seconds without a packet before a car shows as stale
 const OFFLINE_SECONDS = 30;
 const STREAM_TIMEOUT_SECONDS = 5; // Seconds without any event from the server before reconnecting
-const TRACK_POINTS = 3000; // GPS points kept for the map outline
+const TRACK_POINTS = 3000; // GPS points kept for the map outline (the server keeps the same number, MAP_POINTS in webserver.py)
 const TRAIL_POINTS = 150; // GPS points shown on the live map when no race is running
-const LAP_LENGTH_LAPS = 5; // Recent complete laps used to measure the lap length for the target lap time
-
-const STORAGE_KEY = "evgpRaceMetrics"; // localStorage key for the race metrics
 
 // Lap analysis page (/laps)
 const PACKET_RATE = 5; // Packets per second the car sends (one per GPS update), for the data received percents
@@ -147,17 +140,6 @@ function formatLapTime(seconds) {
   const minutes = Math.floor(tenths / 600);
   const rest = tenths % 600;
   return `${minutes}:${String(Math.floor(rest / 10)).padStart(2, "0")}.${rest % 10}`;
-}
-
-// Add an item to a list that is kept in time order. Late packets fill in earlier times, so
-// the item may not belong at the end. Items without a time go at the end
-function insertByTime(list, item, timeOf) {
-  const time = timeOf(item);
-  let index = list.length;
-  if (time != null) {
-    while (index > 0 && timeOf(list[index - 1]) > time) index--;
-  }
-  list.splice(index, 0, item);
 }
 
 // Function for extracting values from the stylesheet, so that canvases can match the theme

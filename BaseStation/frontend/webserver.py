@@ -32,7 +32,15 @@ TELEMETRY_FRESHNESS = 5  # Seconds a car's last timestamp is trusted for lap bou
 LAP_DEBOUNCE = 5  # Seconds after a lap+ that another lap+ is rejected (both workers auto lapping the same crossing)
 AUTO_LAP_MIN_SECONDS = 5  # Car seconds after a lap mark before the auto lap line can mark another (stops GPS jitter on the line from double counting)
 AUTO_LAP_MAX_GAP = 3  # Seconds between two GPS points before the step between them is too long to trust for a line crossing
-MAP_POINTS = 3000  # GPS points kept per car for auto lapping
+MAP_POINTS = 3000  # GPS points kept per car for auto lapping and for dashboards to fill in their maps
+LAP_LENGTH_LAPS = 5  # Recent complete laps used to measure the lap length for the dashboard's target lap time
+LAP_METRICS_REFRESH = 2  # Seconds the dashboard's lap metrics are reused before reading the database again (late packets can fill laps in)
+
+# Battery collapse warning (gave 7-10 minutes warning in both 2026 races). The car estimates
+# restVoltage and resistance from the voltage sag under load every 30 seconds
+VOC_WARNING = 47.5  # Volts, estimated open circuit voltage
+R_WARNING = 0.14  # Ohms, estimated pack + wiring resistance
+BATTERY_SEED_ROWS = 5000  # Newest database rows searched for the last battery estimates when a worker starts
 
 # gunicorn runs several workers, so race state lives in the JSON state file (shared and
 # crash-safe), changes are serialized with a Redis lock, and only one worker
@@ -97,16 +105,23 @@ if redis_client.set(SERVER_KEY, server_id, get=True) != server_id.encode():
 latest_telemetry = {}
 
 # Recent GPS points per car (in this worker), [x, y, current, speed, car timestamp] in time order.
-# Late packets are filled in where they belong
+# Late packets are filled in where they belong. Loaded from the database when the worker starts
 map_points = {car_id: [] for car_id in CARS}
 
 # Car timestamp of the last crossing this worker marked a lap for, per car: (race started_at, timestamp)
 auto_lap_triggered = {}
 
+# Latest battery estimate per car (in this worker), from live packets. lowCount is how many
+# different estimates in a row were low. It isn't reset by races, only by a healthy estimate
+battery = {car_id: {"voc": None, "r": None, "lowCount": 0} for car_id in CARS}
+
 # Energy and distance of each lap read from the database (in this worker):
 # {(car_id, startTs, endTs, complete): energy}, read again when the lap's row count changes
 lap_energy_cache = {}
 LAP_ENERGY_CACHE_MAX = 1000
+
+# The dashboard's lap metrics per car (in this worker): (lap bounds, time read, metrics)
+lap_metrics_cache = {}
 
 
 ## Saved state ##
@@ -304,7 +319,8 @@ def receiver_status():
 
 def car_timing(car_state, elapsed):
     if car_state is None:
-        return {"laps": None, "lapTime": None, "lastLapTime": None, "fastestLapTime": None, "lastLapAt": None}
+        return {"laps": None, "lapTime": None, "lastLapTime": None, "fastestLapTime": None,
+                "startTs": None, "lapStartTs": None}
 
     # Race time at the end of each completed lap. Each lap time is the
     # difference from the previous mark (the first lap starts at 0)
@@ -317,7 +333,9 @@ def car_timing(car_state, elapsed):
         "lapTime": format_time(elapsed - last_mark),
         "lastLapTime": format_time(lap_times[-1]) if lap_times else None,
         "fastestLapTime": format_time(min(lap_times)) if lap_times else None,
-        "lastLapAt": lap_marks[-1] if lap_marks else None,  # Race seconds, used by the dashboard's lap metrics
+        # Car timestamps where the race and the lap in progress started, for the dashboard's map
+        "startTs": car_state["start_ts"],
+        "lapStartTs": car_state["laps"][-1]["car_ts"] if car_state["laps"] else car_state["start_ts"],
     }
 
 
@@ -333,7 +351,9 @@ def build_timing(state):
         "raceTime": format_time(elapsed),
         "raceSeconds": elapsed,  # Unformatted race time, used by the dashboard's pace metrics
         "raceStartedAt": state["started_at"] if state else None,  # Identifies the race
-        "cars": {car_id: car_timing(cars.get(car_id), elapsed) for car_id in CARS},
+        "cars": {car_id: {**car_timing(cars.get(car_id), elapsed), **lap_metrics(state, car_id),
+                          "battery": dict(battery[car_id])}
+                 for car_id in CARS},
     }
 
 
@@ -606,6 +626,43 @@ def lap_energy(con, car_id, lap):
     return energy
 
 
+def lap_metrics(state, car_id):
+    # The dashboard's pace numbers from the race's latest complete laps in the database:
+    # the last lap ({seconds, wh, miles}, or None) and the typical lap length in miles (the median)
+    metrics = {"lastLap": None, "lapMiles": None}
+    if state is None or car_id not in state["cars"]:
+        return metrics
+
+    complete = [lap for lap in race_laps(state, car_id) if lap["complete"]][-LAP_LENGTH_LAPS:]
+    key = (state["started_at"], tuple((lap["startTs"], lap["endTs"]) for lap in complete))
+    now = time.time()
+    cached = lap_metrics_cache.get(car_id)
+    if cached and cached[0] == key and now - cached[1] < LAP_METRICS_REFRESH:
+        return cached[2]
+
+    if complete and os.path.exists(DB_PATH):
+        try:
+            con = open_db_readonly()
+            try:
+                energies = [lap_energy(con, car_id, lap) for lap in complete]
+            finally:
+                con.close()
+        except sqlite3.Error as e:
+            print(f"Error reading lap energy for {car_id}:", e)
+            set_server_error(f"Can't read lap energy for {CARS[car_id]['name']} from the database: {e}")
+            return metrics
+
+        last = energies[-1]
+        if last["wh"] is not None:
+            metrics["lastLap"] = {"seconds": complete[-1]["seconds"], "wh": last["wh"], "miles": last["miles"]}
+        miles = sorted(energy["miles"] for energy in energies if energy["miles"] is not None and energy["miles"] > 0)
+        if miles:
+            metrics["lapMiles"] = miles[len(miles) // 2]
+
+    lap_metrics_cache[car_id] = (key, now, metrics)
+    return metrics
+
+
 @app.route("/api/laps/<car_id>")
 def lap_list(car_id):
     # The race's laps with how many points each has (so the laps page can tell which laps changed),
@@ -788,10 +845,23 @@ def auto_lap_control():
     return jsonify(settings)
 
 
+@app.route("/api/track/<car_id>")
+def track(car_id):
+    # This worker's recent GPS points for a car from car timestamp ?since= on, as
+    # [x, y, current, speed, timestamp], so a dashboard can fill in what it missed
+    if car_id not in CARS:
+        return jsonify({"error": "Invalid car"}), 404
+    since = request.args.get("since", type=float)
+    points = map_points[car_id]
+    start = 0 if since is None else bisect.bisect_left(points, since, key=lambda point: point[4])
+    return jsonify({"points": points[start:]})
+
+
 def render_page(template):
     # Every page shares the top bar and settings in base.html
     return render_template(template, cars=CARS, late_packet_max=LATE_PACKET_MAX,
-                           late_packet_resync=LATE_PACKET_RESYNC, late_packet_resync_step=LATE_PACKET_RESYNC_STEP)
+                           late_packet_resync=LATE_PACKET_RESYNC, late_packet_resync_step=LATE_PACKET_RESYNC_STEP,
+                           voc_warning=VOC_WARNING, r_warning=R_WARNING)
 
 
 @app.route("/")
@@ -822,6 +892,7 @@ def is_leader():
 
 def record_latest(data):
     # Keep the car's newest packet, so car_timestamp() works in whichever worker handles a request.
+    # Returns True if the packet is live (not a late one from the car's backlog)
     timestamp = data.get("timestamp")
     latest = latest_telemetry.get(data["id"])
 
@@ -836,10 +907,67 @@ def record_latest(data):
             else:
                 run = latest["late_run"] = [timestamp, timestamp]
             if run[1] - run[0] < LATE_PACKET_RESYNC:
-                return
+                return False
 
     # late_run is [first, last] car times of the late packets in a row that count up
     latest_telemetry[data["id"]] = {"timestamp": timestamp, "received": time.time(), "late_run": None}
+    return True
+
+
+def update_battery(car_id, voc, r):
+    # The car sends its latest estimate in every packet, and it changes when the car finishes a
+    # new 30 second window. Each new low estimate counts up, a healthy one starts the count over
+    batt = battery[car_id]
+    if voc == batt["voc"] and r == batt["r"]:
+        return
+    low = voc < VOC_WARNING or r > R_WARNING
+    batt.update(voc=voc, r=r, lowCount=batt["lowCount"] + 1 if low else 0)
+
+
+def record_battery(data):
+    voc = finite_number(data.get("restVoltage"))
+    r = finite_number(data.get("resistance"))
+    if data["id"] in battery and voc is not None and r is not None:
+        update_battery(data["id"], voc, r)
+
+
+def seed_from_database():
+    # A worker that starts (or restarts) picks up the cars' last battery estimates and GPS points
+    # from the database, so the battery warning and the maps carry on where they were
+    if not os.path.exists(DB_PATH):
+        return
+    try:
+        con = open_db_readonly()
+    except sqlite3.Error as e:
+        print("Error opening the database to load the battery estimates and map:", e)
+        return
+
+    try:
+        for car_id in CARS:
+            try:
+                rows = con.execute(f"SELECT restVoltage, resistance FROM {car_id} "
+                                   "WHERE restVoltage IS NOT NULL AND resistance IS NOT NULL "
+                                   "ORDER BY timestamp DESC LIMIT ?", [BATTERY_SEED_ROWS]).fetchall()
+                # The last two different estimates, newest first, are enough to tell the warning
+                estimates = []
+                for row in rows:
+                    if not estimates or row != estimates[-1]:
+                        estimates.append(row)
+                    if len(estimates) == 2:
+                        break
+                for voc, r in reversed(estimates):
+                    update_battery(car_id, voc, r)
+
+                rows = con.execute(f"SELECT gpsX, gpsY, current, speed, timestamp FROM {car_id} "
+                                   "WHERE fix = 1 AND gpsX IS NOT NULL AND gpsY IS NOT NULL "
+                                   "ORDER BY timestamp DESC LIMIT ?", [MAP_POINTS]).fetchall()
+                # Missing current is drawn as 0 A, like add_map_point does
+                map_points[car_id] = [[x, y, current if current is not None else 0.0, speed, timestamp]
+                                      for x, y, current, speed, timestamp in reversed(rows)]
+            except sqlite3.Error as e:
+                print(f"Error loading the battery estimates and map for {car_id}:", e)
+    finally:
+        con.close()
 
 
 def point_time(point):
@@ -928,7 +1056,8 @@ def record_telemetry(message, auto_lap):
         if event.get("type") != "telemetry":
             return
         data = event["data"]
-        record_latest(data)
+        if record_latest(data):
+            record_battery(data)
         point = add_map_point(data)
     except (ValueError, KeyError, TypeError):
         return
@@ -943,6 +1072,7 @@ def record_telemetry(message, auto_lap):
 
 
 def timing_loop():
+    seed_from_database()
     pubsub = None
     while True:
         try:

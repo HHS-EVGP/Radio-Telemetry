@@ -1,5 +1,3 @@
-// The live dashboard (/). The top bar, race control, and server events are in page.js
-
 //// Telemetry ////
 // Function to update the page when new data comes
 function updateDashboard(data, carId) {
@@ -50,10 +48,10 @@ function updateLiveStatus() {
 
 //// Timing ////
 function updateCarTiming(data) {
-  // A different race started (or the page just opened)
+  // A different race started (or the page just opened), so the race time of the newest data is unknown
   if ((data.raceStartedAt ?? null) !== race.startedAt) {
     race.startedAt = data.raceStartedAt ?? null;
-    resetMetrics(race.startedAt);
+    Object.values(cars).forEach((car) => { car.dataT = null; });
   }
 
   for (const [carId, timing] of Object.entries(data.cars ?? {})) {
@@ -65,13 +63,41 @@ function updateCarTiming(data) {
 
     const car = carState(carId);
     const lapsBefore = car.lapCount;
-    updateLaps(carId, timing.laps, timing.lastLapAt);
+    const lapMoved = applyCarTiming(carId, timing);
     // The server marked an auto lap (the lap buttons are disabled while auto lapping is on).
     // The lap sound is played by page.js
     if (car.autoLap.enabled && lapsBefore != null && timing.laps === lapsBefore + 1) {
       flashLapButton(carId);
     }
+    if (lapMoved) drawMap(carId);
+    renderMetrics(carId);
   }
+
+  if (mapFillPending) {
+    mapFillPending = false;
+    fillMaps();
+  }
+}
+
+
+//// Map fill ////
+// The server keeps the cars' recent GPS points, and the page adds the ones it receives. A page that
+// was just opened, in the background, or reconnecting fills in the points it missed. It waits for a
+// timing event, which says where the race starts
+let mapFillPending = true;
+
+async function fillMaps() {
+  await Promise.all(Object.entries(cars).map(async ([carId, car]) => {
+    // During a race the map outline only covers the race
+    const since = raceActive() ? car.startTs : null;
+    try {
+      const { points } = await fetchJson(`/api/track/${carId}` + (since != null ? `?since=${since}` : ""));
+      mergeMapPoints(carId, points);
+      drawMap(carId);
+    } catch (err) {
+      console.error("Error filling in the map:", err);
+    }
+  }));
 }
 
 
@@ -99,6 +125,7 @@ pageHooks.timing = updateCarTiming;
 pageHooks.autoLap = applyAutoLap;
 pageHooks.connect = () => {
   // Events may have been missed while the connection was down
+  mapFillPending = true;
   if (autoLapAuthed) loadAutoLap();
 };
 pageHooks.auth = updateAutoLapControls;
@@ -128,6 +155,9 @@ document.addEventListener("DOMContentLoaded", () => {
   Object.keys(cars).forEach(setupMapHover);
 
   window.addEventListener("resize", drawAllMaps);
+  // A page in the background can be slowed down or frozen by the browser
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") mapFillPending = true;
+  });
   setInterval(updateLiveStatus, 1000);
-  setInterval(saveMetrics, 5000);
 });

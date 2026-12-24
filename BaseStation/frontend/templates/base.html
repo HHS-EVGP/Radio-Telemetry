@@ -18,12 +18,14 @@
   </script>
 
   <link href="{{ url_for('static', filename='style.css') }}" rel="stylesheet">
-  <!-- Settings shared with the Python code (BaseStation/common.py) -->
+  <!-- Settings shared with the Python code (BaseStation/common.py, and the battery warning in webserver.py) -->
   <script>
     const LATE_PACKET_MAX = {{ late_packet_max | tojson }};
     const LATE_PACKET_RESYNC = {{ late_packet_resync | tojson }};
     const LATE_PACKET_RESYNC_STEP = {{ late_packet_resync_step | tojson }};
     const CAR_IDS = {{ cars | list | tojson }};
+    const VOC_WARNING = {{ voc_warning | tojson }};
+    const R_WARNING = {{ r_warning | tojson }};
   </script>
   <!--Each javascript file is executed in order, so later files can use objects from earlier ones.
       config.js and page.js (the top bar, race control, and server events) are on every page-->

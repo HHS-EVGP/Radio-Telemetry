@@ -115,7 +115,16 @@ function buildCurrentLegends() {
 
 // The lap in progress during a race, otherwise the recent trail
 function mapPoints(car) {
-  return raceActive() && car.lap?.points.length ? car.lap.points : car.trail;
+  if (raceActive() && car.lapStartTs != null) {
+    const lap = pointsSince(car.points, car.lapStartTs);
+    if (lap.length) return lap;
+  }
+  return car.points.slice(-TRAIL_POINTS);
+}
+
+// The track outline drawn under the colored points. During a race it only covers the race
+function mapOutline(car) {
+  return raceActive() && car.startTs != null ? pointsSince(car.points, car.startTs) : car.points;
 }
 
 // Fit the points in the canvas with the same scale on both axes.
@@ -171,7 +180,8 @@ function drawMap(carId) {
   ctx.clearRect(0, 0, width, height);
 
   const points = mapPoints(car);
-  const all = car.track.concat(points);
+  const outline = mapOutline(car);
+  const all = outline.concat(points);
   if (!all.length) {
     ctx.fillStyle = cssVar("--chart-text");
     ctx.font = "13px system-ui, sans-serif";
@@ -200,11 +210,11 @@ function drawMap(carId) {
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
 
-  if (car.track.length > 1) {
+  if (outline.length > 1) {
     ctx.strokeStyle = cssVar("--chart-track");
     ctx.lineWidth = 8;
     ctx.beginPath();
-    car.track.forEach(([x, y], index) => {
+    outline.forEach(([x, y], index) => {
       const [cx, cy] = toCanvas(x, y);
       if (index === 0) ctx.moveTo(cx, cy);
       else ctx.lineTo(cx, cy);
@@ -231,7 +241,7 @@ function drawMap(carId) {
   // Show where both cars are, with this car on top
   const carIds = Object.keys(cars).filter((id) => id !== carId).concat(carId);
   for (const id of carIds) {
-    const position = carState(id).trail.at(-1);
+    const position = carState(id).points.at(-1);
     if (!position) continue;
     const [cx, cy] = toCanvas(position[0], position[1]);
     const isThisCar = id === carId;
