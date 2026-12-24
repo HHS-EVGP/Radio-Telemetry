@@ -201,7 +201,7 @@ function drawMap(carId) {
   const { toCanvas } = car.mapView;
 
   // A new line is placed once the map has a view to put it in
-  if (car.autoLap.enabled && !car.autoLap.line) {
+  if (car.autoLap.enabled && !car.autoLap.line && !autoLapSaveFailed) {
     car.autoLap.line = defaultAutoLapLine(car.mapView);
     if (autoLapSync) syncAutoLapLines(carId);
     saveAutoLap();

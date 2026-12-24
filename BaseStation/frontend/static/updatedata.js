@@ -73,18 +73,47 @@ function updateCarTiming(data) {
     renderMetrics(carId);
   }
 
-  if (mapFillPending) {
-    mapFillPending = false;
+  if (fillPending) {
+    fillPending = false;
+    fillReadings();
     fillMaps();
   }
 }
 
 
-//// Map fill ////
-// The server keeps the cars' recent GPS points, and the page adds the ones it receives. A page that
-// was just opened, in the background, or reconnecting fills in the points it missed. It waits for a
-// timing event, which says where the race starts
-let mapFillPending = true;
+//// Filling in missed data ////
+// A page that was just opened, in the background or reconnecting, gets the cars' newest packets and
+// the GPS points it missed from the server. It waits for a timing event, which says which race is
+// running and where it starts
+let fillPending = true;
+
+// Show each car's newest packet, so the page matches the others even while a car is quiet
+async function fillReadings() {
+  const before = Object.fromEntries(Object.entries(cars).map(([carId, car]) => [carId, car.lastPacket]));
+  try {
+    const latest = await fetchJson("/api/latest");
+    for (const [carId, { packet, age, raceStartedAt, raceSeconds }] of Object.entries(latest)) {
+      const car = carState(carId);
+      // Keep a packet that arrived during the request, unless it's older (from the car's backlog)
+      const arrived = car.lastPacket !== (before[carId] ?? null);
+      if (arrived && !(toNum(car.lastPacket.timestamp) < toNum(packet.timestamp))) continue;
+
+      car.lastReceived = Math.max(car.lastReceived ?? 0, Date.now() - age * 1000);
+      car.lastPacket = packet;
+      car.lateRun = null;
+      showReadings(carId, packet);
+      updateGauges(carId, packet);
+      updateMetrics(carId, packet);
+      // The race time the packet arrived, not the time now
+      car.dataT = raceStartedAt === race.startedAt ? raceSeconds : null;
+      renderMetrics(carId);
+      drawMap(carId);
+    }
+    updateLiveStatus();
+  } catch (err) {
+    console.error("Error filling in the readings:", err);
+  }
+}
 
 async function fillMaps() {
   await Promise.all(Object.entries(cars).map(async ([carId, car]) => {
@@ -125,7 +154,7 @@ pageHooks.timing = updateCarTiming;
 pageHooks.autoLap = applyAutoLap;
 pageHooks.connect = () => {
   // Events may have been missed while the connection was down
-  mapFillPending = true;
+  fillPending = true;
   if (autoLapAuthed) loadAutoLap();
 };
 pageHooks.auth = updateAutoLapControls;
@@ -157,7 +186,7 @@ document.addEventListener("DOMContentLoaded", () => {
   window.addEventListener("resize", drawAllMaps);
   // A page in the background can be slowed down or frozen by the browser
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") mapFillPending = true;
+    if (document.visibilityState === "visible") fillPending = true;
   });
   setInterval(updateLiveStatus, 1000);
 });

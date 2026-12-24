@@ -126,6 +126,10 @@ function batteryStatus(batt) {
 let autoLapSync = false;
 // The auto lap controls and lines only show on a page with the race controls unlocked
 let autoLapAuthed = false;
+// The last settings from the server, to go back to when a change can't be saved
+let autoLapSaved = null;
+// Stops drawMap from placing (and saving) a new line again right after a save failed
+let autoLapSaveFailed = false;
 
 // Copy one car's auto lap line to every other car. If it doesn't have a line yet, it takes another car's
 function syncAutoLapLines(carId) {
@@ -140,12 +144,18 @@ function syncAutoLapLines(carId) {
 // The server marks the auto laps (so they're counted even with no dashboard open), and keeps the
 // settings for every dashboard. It also clears a line from an earlier race when a new race starts
 function applyAutoLap(settings) {
+  autoLapSaved = settings;
+  autoLapSaveFailed = false;
+  showAutoLap(settings);
+}
+
+function showAutoLap(settings) {
   autoLapSync = settings?.sync === true;
-  for (const [carId, saved] of Object.entries(settings?.cars ?? {})) {
-    const car = carState(carId);
+  for (const [carId, car] of Object.entries(cars)) {
     if (car.mapDrag) continue; // Don't move the line out from under a drag, the drag sends its own
-    car.autoLap.line = saved.line ?? null;
-    car.autoLap.enabled = autoLapAuthed && saved.enabled === true;
+    const saved = settings?.cars?.[carId];
+    car.autoLap.line = saved?.line?.map((end) => [...end]) ?? null; // Copied, since a drag changes it
+    car.autoLap.enabled = autoLapAuthed && saved?.enabled === true;
   }
   setAutoLapSync(autoLapSync);
   Object.entries(cars).forEach(([carId, car]) => setAutoLap(carId, car.autoLap.enabled));
@@ -157,6 +167,12 @@ async function loadAutoLap() {
   } catch (err) {
     console.error("Error loading auto lap settings:", err);
   }
+}
+
+// Go back to the server's settings, so the page doesn't show a change that wasn't saved
+function revertAutoLap() {
+  autoLapSaveFailed = true;
+  showAutoLap(autoLapSaved);
 }
 
 // Send this page's auto lap settings to the server, which sends them on to every dashboard
@@ -178,10 +194,12 @@ async function saveAutoLap() {
     }
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
+      revertAutoLap();
       alert(data.error ?? "Couldn't save the auto lap settings");
     }
   } catch (err) {
     console.error("Error saving auto lap settings:", err);
+    revertAutoLap();
     alert("Unable to reach the server");
   }
 }

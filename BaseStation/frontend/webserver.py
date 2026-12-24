@@ -55,6 +55,11 @@ WORKER_ID = uuid.uuid4().hex.encode()
 SERVER_ERROR_KEY = "server_error"
 SERVER_ERROR_HOLD = 30  # Seconds an error stays on the dashboard after it last happened
 
+# Each car's newest live packet, in Redis so a dashboard opened while a car is quiet shows
+# the same readings as the ones already open (/api/latest)
+LATEST_PACKET_KEY = "latest_packet:"  # Followed by the car id
+LATEST_PACKET_TTL = 4 * 3600  # Seconds a packet is kept after the car was last heard from
+
 
 def set_server_error(message):
     try:
@@ -103,6 +108,11 @@ if redis_client.set(SERVER_KEY, server_id, get=True) != server_id.encode():
 
 # Latest telemetry seen per car (in this worker): {car_id: {"timestamp", "received"}}
 latest_telemetry = {}
+
+# What this worker last saved to LATEST_PACKET_KEY per car: {"packet", "received": server time the
+# packet arrived, "heard": server time any packet arrived (late ones too), "raceStartedAt",
+# "raceSeconds": race time the packet arrived}
+latest_packets = {}
 
 # Recent GPS points per car (in this worker), [x, y, current, speed, car timestamp] in time order.
 # Late packets are filled in where they belong. Loaded from the database when the worker starts
@@ -857,6 +867,20 @@ def track(car_id):
     return jsonify({"points": points[start:]})
 
 
+@app.route("/api/latest")
+def latest_readings():
+    # Each car's newest live packet, for a dashboard that was just opened or missed events.
+    # age is the seconds since the car was last heard from
+    now = time.time()
+    result = {}
+    for car_id in CARS:
+        latest = load_latest_packet(car_id)
+        if latest:
+            result[car_id] = {"packet": latest["packet"], "age": max(0.0, now - latest["heard"]),
+                              "raceStartedAt": latest["raceStartedAt"], "raceSeconds": latest["raceSeconds"]}
+    return jsonify(result)
+
+
 def render_page(template):
     # Every page shares the top bar and settings in base.html
     return render_template(template, cars=CARS, late_packet_max=LATE_PACKET_MAX,
@@ -929,6 +953,42 @@ def record_battery(data):
     r = finite_number(data.get("resistance"))
     if data["id"] in battery and voc is not None and r is not None:
         update_battery(data["id"], voc, r)
+
+
+def save_latest_packet(data, live, state):
+    # Save the car's newest live packet for /api/latest. A late packet only updates when the car was last heard
+    now = time.time()
+    car_id = data["id"]
+    if live:
+        latest_packets[car_id] = {
+            "packet": data, "received": now,
+            "raceStartedAt": state["started_at"] if state else None,
+            "raceSeconds": race_elapsed(state, now) if state else None,
+        }
+    latest = latest_packets.get(car_id)
+    if latest is None:
+        return
+    latest["heard"] = now
+    try:
+        redis_client.set(LATEST_PACKET_KEY + car_id, json.dumps(latest), ex=LATEST_PACKET_TTL)
+    except redis.RedisError as e:
+        print("Error saving the latest packet:", e)
+
+
+def load_latest_packet(car_id):
+    raw = redis_client.get(LATEST_PACKET_KEY + car_id)
+    return json.loads(raw) if raw else None
+
+
+def seed_latest_packets():
+    # A worker that starts (or restarts) knows the cars' newest packets, so it can tell that
+    # packets from a backlog are late
+    for car_id in CARS:
+        latest = load_latest_packet(car_id)
+        if latest and car_id not in latest_telemetry:
+            latest_packets[car_id] = latest
+            latest_telemetry[car_id] = {"timestamp": latest["packet"].get("timestamp"),
+                                        "received": latest["received"], "late_run": None}
 
 
 def seed_from_database():
@@ -1049,15 +1109,18 @@ def check_auto_lap(car_id, point, settings):
         return
 
 
-def record_telemetry(message, auto_lap):
-    # Every worker follows the telemetry, so each has the cars' latest timestamps and GPS points
+def record_telemetry(message, saved):
+    # Every worker follows the telemetry, so each has the cars' latest timestamps and GPS points.
+    # saved is the race state and auto lap settings (load_data)
     try:
         event = json.loads(message["data"])
         if event.get("type") != "telemetry":
             return
         data = event["data"]
-        if record_latest(data):
+        live = record_latest(data)
+        if live:
             record_battery(data)
+        save_latest_packet(data, live, saved["race"])
         point = add_map_point(data)
     except (ValueError, KeyError, TypeError):
         return
@@ -1065,7 +1128,7 @@ def record_telemetry(message, auto_lap):
     if point is None:
         return
     try:
-        check_auto_lap(data["id"], point, auto_lap)
+        check_auto_lap(data["id"], point, saved["autoLap"])
     except Exception as e:
         print("Auto lap error:", e)
         set_server_error(f"Automatic lapping failed for {CARS[data['id']]['name']}: {e}")
@@ -1077,17 +1140,18 @@ def timing_loop():
     while True:
         try:
             if pubsub is None:
+                seed_latest_packets()
                 pubsub = redis_client.pubsub(ignore_subscribe_messages=True)
                 pubsub.subscribe("sse")
 
             # Track telemetry from station.py until it's time for the next broadcast.
-            # The auto lap settings are reread each tick, so changes from any worker are picked up
-            auto_lap = load_auto_lap()
+            # The race state and auto lap settings are reread each tick, so changes from any worker are picked up
+            saved = load_data()
             next_tick = time.time() + TIMING_INTERVAL
             while (remaining := next_tick - time.time()) > 0:
                 message = pubsub.get_message(timeout=remaining)
                 if message:
-                    record_telemetry(message, auto_lap)
+                    record_telemetry(message, saved)
 
             if is_leader():
                 publish_timing(load_state())

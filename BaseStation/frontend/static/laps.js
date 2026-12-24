@@ -1008,8 +1008,9 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   window.addEventListener("resize", drawLapCharts);
-  // The lap in progress keeps growing, so reload while the race runs (only changed laps are downloaded)
+  // The lap in progress keeps growing, and late packets can fill laps in even after the race stops,
+  // so keep reloading (only changed laps are downloaded)
   setInterval(() => {
-    if (race.status === "Running") CAR_IDS.forEach(loadLaps);
+    if (race.startedAt != null) CAR_IDS.forEach(loadLaps);
   }, LAPS_REFRESH_SECONDS * 1000);
 });
