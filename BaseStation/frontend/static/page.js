@@ -3,6 +3,8 @@
 const pageHooks = {
   telemetry: null, // (data) for each telemetry event
   timing: null, // (data) for each timing event, after the top bar is updated
+  autoLap: null, // (settings) for each autoLap event (the auto lap settings changed)
+  connect: null, // () when the events connection opens (or reopens, events may have been missed)
   auth: null, // (authed) when the race controls are shown or hidden
   theme: null, // () after the theme changes, to redraw canvases and charts
 };
@@ -290,6 +292,7 @@ function connectSSE() {
   // Hide the server warning if we establish a connection
   eventSource.onopen = function () {
     showServerWarn(false);
+    pageHooks.connect?.();
   };
 
   eventSource.addEventListener("telemetry", function (event) {
@@ -311,6 +314,15 @@ function connectSSE() {
       updateTiming(data);
     } catch (err) {
       console.error("Error handling timing:", err);
+    }
+  });
+
+  eventSource.addEventListener("autoLap", function (event) {
+    lastEventAt = performance.now();
+    try {
+      pageHooks.autoLap?.(JSON.parse(event.data));
+    } catch (err) {
+      console.error("Error handling auto lap settings:", err);
     }
   });
 

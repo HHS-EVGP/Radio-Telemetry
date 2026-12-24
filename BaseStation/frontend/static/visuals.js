@@ -193,8 +193,8 @@ function drawMap(carId) {
   // A new line is placed once the map has a view to put it in
   if (car.autoLap.enabled && !car.autoLap.line) {
     car.autoLap.line = defaultAutoLapLine(car.mapView);
-    car.autoLap.lineRace = currentLineRace();
     if (autoLapSync) syncAutoLapLines(carId);
+    saveAutoLap();
   }
 
   ctx.lineCap = "round";
@@ -398,7 +398,6 @@ function setupAutoLapDragging(carId) {
     } else {
       car.autoLap.line[drag.hit] = [x, y];
     }
-    car.autoLap.lineRace = currentLineRace();
     if (autoLapSync) {
       syncAutoLapLines(carId);
       drawAllMaps();

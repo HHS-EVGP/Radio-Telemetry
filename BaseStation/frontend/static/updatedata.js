@@ -16,8 +16,7 @@ function updateDashboard(data, carId) {
     updateGauges(carId, data);
   }
 
-  const crossedAt = autoLapCrossing(carId, updateMetrics(carId, data, late));
-  if (crossedAt !== undefined) autoLap(carId, crossedAt);
+  updateMetrics(carId, data, late);
   renderMetrics(carId);
   updateLiveStatus();
   drawMap(carId);
@@ -57,42 +56,51 @@ function updateCarTiming(data) {
     resetMetrics(race.startedAt);
   }
 
-  for (const [carId, car] of Object.entries(data.cars ?? {})) {
-    setText(carId + "laps", car.laps);
-    setText(carId + "lapTime", car.lapTime);
-    setText(carId + "lastLapTime", car.lastLapTime);
-    setText(carId + "paceLastLap", car.lastLapTime);
-    setText(carId + "fastestLapTime", car.fastestLapTime);
-    updateLaps(carId, car.laps, car.lastLapAt);
+  for (const [carId, timing] of Object.entries(data.cars ?? {})) {
+    setText(carId + "laps", timing.laps);
+    setText(carId + "lapTime", timing.lapTime);
+    setText(carId + "lastLapTime", timing.lastLapTime);
+    setText(carId + "paceLastLap", timing.lastLapTime);
+    setText(carId + "fastestLapTime", timing.fastestLapTime);
+
+    const car = carState(carId);
+    const lapsBefore = car.lapCount;
+    updateLaps(carId, timing.laps, timing.lastLapAt);
+    // The server marked an auto lap (the lap buttons are disabled while auto lapping is on).
+    // The lap sound is played by page.js
+    if (car.autoLap.enabled && lapsBefore != null && timing.laps === lapsBefore + 1) {
+      flashLapButton(carId);
+    }
   }
 }
 
 
 //// Lap control ////
-// Returns true if the lap change succeeded. timestamp is the car time of the lap, or null for now.
-// The lap sound is played by page.js when the lap count goes up
-async function changeLap(carId, delta, quiet = false, timestamp = null) {
-  const query = Number.isFinite(timestamp) ? `?timestamp=${timestamp}` : "";
-  return sendCommand(`/laps/${carId}/${delta}${query}`, quiet);
+// Returns true if the lap change succeeded. The lap sound is played by page.js when the lap count goes up
+async function changeLap(carId, delta) {
+  return sendCommand(`/laps/${carId}/${delta}`);
 }
 
-// The car crossed its auto lap line. Quiet, because another dashboard may have marked the same crossing
-// The crossing's car timestamp is sent so a late packet (filled in after a blackout) marks the lap when it happened
-async function autoLap(carId, timestamp) {
-  if (await changeLap(carId, "plus", true, timestamp)) flashLapButton(carId);
-}
-
-// Auto lapping marks laps, so it only runs on an authenticated page
+// The auto lap settings can only be changed on an authenticated page
 function updateAutoLapControls(authed) {
-  if (authed) loadAutoLap();
-  setAutoLapSync(autoLapSync);
-  Object.keys(cars).forEach((carId) => setAutoLap(carId, authed && carState(carId).autoLap.enabled));
+  autoLapAuthed = authed;
+  if (authed) {
+    loadAutoLap();
+  } else {
+    setAutoLapSync(autoLapSync);
+    Object.keys(cars).forEach((carId) => setAutoLap(carId, false));
+  }
 }
 
 
 //// Page setup ////
 pageHooks.telemetry = (data) => updateDashboard(data, data.id);
 pageHooks.timing = updateCarTiming;
+pageHooks.autoLap = applyAutoLap;
+pageHooks.connect = () => {
+  // Events may have been missed while the connection was down
+  if (autoLapAuthed) loadAutoLap();
+};
 pageHooks.auth = updateAutoLapControls;
 pageHooks.theme = drawAllMaps;
 

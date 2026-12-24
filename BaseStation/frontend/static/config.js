@@ -38,11 +38,7 @@ const TRACK_POINTS = 3000; // GPS points kept for the map outline
 const TRAIL_POINTS = 150; // GPS points shown on the live map when no race is running
 const LAP_LENGTH_LAPS = 5; // Recent complete laps used to measure the lap length for the target lap time
 
-// localStorage keys. They're two separate keys because the race metrics only last one race, and the auto lap settings carry over
-const STORAGE_KEY = "evgpRaceMetrics";
-const AUTO_LAP_KEY = "evgpAutoLap";
-const AUTO_LAP_MIN_SECONDS = 5; // Race seconds after a lap mark before the auto lap line can mark another (stops GPS jitter on the line from double counting)
-const AUTO_LAP_MAX_GAP = 3; // Seconds between two GPS points before the step between them is too long to trust for a line crossing
+const STORAGE_KEY = "evgpRaceMetrics"; // localStorage key for the race metrics
 
 // Lap analysis page (/laps)
 const PACKET_RATE = 5; // Packets per second the car sends (one per GPS update), for the data received percents
@@ -162,16 +158,6 @@ function insertByTime(list, item, timeOf) {
     while (index > 0 && timeOf(list[index - 1]) > time) index--;
   }
   list.splice(index, 0, item);
-}
-
-// True if segment p1-p2 crosses segment q1-q2. Points are [x, y]
-function segmentsCross(p1, p2, q1, q2) {
-  // Which side of the line a-b point c is on: 1, -1, or 0 if it's on the line
-  const side = (a, b, c) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
-  // They cross when each segment's ends are on opposite sides of the other segment
-  const qSplitByP = side(p1, p2, q1) * side(p1, p2, q2) < 0;
-  const pSplitByQ = side(q1, q2, p1) * side(q1, q2, p2) < 0;
-  return qSplitByP && pSplitByQ;
 }
 
 // Function for extracting values from the stylesheet, so that canvases can match the theme

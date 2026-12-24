@@ -3,7 +3,7 @@
 *.ino.cpp
 pyenv/
 dump.rdb
-raceInfo.pkl
+raceState.json
 AGENTS.md
 BaseStation/__pycache__
 BaseStation/frontend/__pycache__

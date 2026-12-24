@@ -1,10 +1,10 @@
 from flask import Flask, render_template, jsonify, request
 from datetime import datetime
+import bisect
 import time
 import math
 import threading
 import sqlite3
-import pickle
 import uuid
 import os
 import redis
@@ -24,14 +24,17 @@ app.register_blueprint(sse, url_prefix="/stream")
 
 redis_client = redis.Redis.from_url(REDIS_URL)
 
-RACEINFO_PATH = os.path.join(BASE_DIR, "..", "raceInfo.pkl")
+STATE_PATH = os.path.join(BASE_DIR, "..", "raceState.json")
 AUTH_CODE_PATH = os.path.join(BASE_DIR, "authCode.txt")
 
 TIMING_INTERVAL = 0.2  # Seconds between timing broadcasts
 TELEMETRY_FRESHNESS = 5  # Seconds a car's last timestamp is trusted for lap boundaries
-LAP_DEBOUNCE = 5  # Seconds after a lap+ that another lap+ is rejected (two dashboards auto lapping the same crossing)
+LAP_DEBOUNCE = 5  # Seconds after a lap+ that another lap+ is rejected (both workers auto lapping the same crossing)
+AUTO_LAP_MIN_SECONDS = 5  # Car seconds after a lap mark before the auto lap line can mark another (stops GPS jitter on the line from double counting)
+AUTO_LAP_MAX_GAP = 3  # Seconds between two GPS points before the step between them is too long to trust for a line crossing
+MAP_POINTS = 3000  # GPS points kept per car for auto lapping
 
-# gunicorn runs several workers, so race state lives in the pickle file (shared and
+# gunicorn runs several workers, so race state lives in the JSON state file (shared and
 # crash-safe), changes are serialized with a Redis lock, and only one worker
 # (the "leader") broadcasts timing events
 STATE_LOCK = "race_state_lock"
@@ -93,14 +96,25 @@ if redis_client.set(SERVER_KEY, server_id, get=True) != server_id.encode():
 # Latest telemetry seen per car (in this worker): {car_id: {"timestamp", "received"}}
 latest_telemetry = {}
 
+# Recent GPS points per car (in this worker), [x, y, current, speed, car timestamp] in time order.
+# Late packets are filled in where they belong
+map_points = {car_id: [] for car_id in CARS}
+
+# Car timestamp of the last crossing this worker marked a lap for, per car: (race started_at, timestamp)
+auto_lap_triggered = {}
+
 # Energy and distance of each lap read from the database (in this worker):
 # {(car_id, startTs, endTs, complete): energy}, read again when the lap's row count changes
 lap_energy_cache = {}
 LAP_ENERGY_CACHE_MAX = 1000
 
 
-## Race state persistence ##
-# State is None when no race has been started, otherwise:
+## Saved state ##
+# The race and the auto lap settings are saved together in STATE_PATH (gitignored), and only
+# changed while holding the Redis lock STATE_LOCK (change_state, auto_lap_control):
+# {"race": race state, "autoLap": auto lap settings}
+#
+# The race state is None when no race has been started, otherwise:
 # {
 #   "started_at": server time the race started,
 #   "ended_at": server time the race was stopped, or None,
@@ -113,27 +127,24 @@ LAP_ENERGY_CACHE_MAX = 1000
 #       "end_ts": car timestamp when the race was stopped (only once it's stopped)
 #   }}
 # }
-def load_state():
-    if not os.path.exists(RACEINFO_PATH):
-        return None
-    try:
-        with open(RACEINFO_PATH, "rb") as file:
-            return pickle.load(file)
-    except Exception as e:
-        print("Error unpickling race data:", e)
-        set_server_error(f"Can't read race state ({os.path.basename(RACEINFO_PATH)}), showing no race: {e}")
-        return None
+#
+# The server marks a lap whenever a car crosses its auto lap line, so laps are counted even
+# with no dashboard open. The auto lap settings are set from the dashboard:
+# {
+#   "sync": True if every car's line is kept at the same spot (only used by the dashboard),
+#   "cars": {car_id: {
+#       "enabled": True if the car is auto lapped,
+#       "line": [[x, y], [x, y]] GPS meters of the line's ends, or None,
+#       "lineRace": started_at of the race the line was placed in, or None if no race was running
+#   }}
+# }
+RACE_KEYS = ("started_at", "ended_at", "paused_at", "paused_total", "cars")
 
 
-def save_state(state):
-    # Write to a temp file then swap it in so a crash never leaves a half written file
-    tmp_path = RACEINFO_PATH + ".tmp"
-    with open(tmp_path, "wb") as file:
-        pickle.dump(state, file)
-    os.replace(tmp_path, RACEINFO_PATH)
+def default_auto_lap():
+    return {"sync": False, "cars": {car_id: {"enabled": False, "line": None, "lineRace": None} for car_id in CARS}}
 
 
-## Timing helpers ##
 def finite_number(value):
     # The value as a float if it's a finite number, otherwise None
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
@@ -141,6 +152,103 @@ def finite_number(value):
     return float(value)
 
 
+def valid_line(line):
+    # The line as two [x, y] points, or None if it isn't one
+    try:
+        ends = [[finite_number(x), finite_number(y)] for x, y in line]
+    except (TypeError, ValueError):
+        return None
+    if len(ends) != 2 or None in ends[0] + ends[1]:
+        return None
+    return ends
+
+
+def parse_race(race):
+    # The saved race state, or None if there's no race or it isn't one
+    if race is None:
+        return None
+    if (isinstance(race, dict) and all(key in race for key in RACE_KEYS) and isinstance(race["cars"], dict)
+            and all(isinstance(race["cars"].get(car_id), dict) for car_id in CARS)):
+        return race
+    set_server_error(f"Invalid race state in {os.path.basename(STATE_PATH)}, showing no race")
+    return None
+
+
+def parse_auto_lap(saved):
+    # The saved auto lap settings, with defaults for anything missing or invalid
+    settings = default_auto_lap()
+    if not isinstance(saved, dict):
+        return settings
+    settings["sync"] = saved.get("sync") is True
+    saved_cars = saved.get("cars") if isinstance(saved.get("cars"), dict) else {}
+    for car_id, car in settings["cars"].items():
+        saved_car = saved_cars.get(car_id)
+        if not isinstance(saved_car, dict):
+            continue
+        car["enabled"] = saved_car.get("enabled") is True
+        car["line"] = valid_line(saved_car.get("line"))
+        car["lineRace"] = finite_number(saved_car.get("lineRace")) if car["line"] else None
+    return settings
+
+
+def load_data():
+    # {"race", "autoLap"} from STATE_PATH. A missing or unreadable file gives no race and the default auto lap settings
+    saved = {}
+    try:
+        with open(STATE_PATH) as file:
+            saved = json.load(file)
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError) as e:
+        print("Error reading the race state:", e)
+        set_server_error(f"Can't read the race state ({os.path.basename(STATE_PATH)}), showing no race: {e}")
+    if not isinstance(saved, dict):
+        saved = {}
+    return {"race": parse_race(saved.get("race")), "autoLap": parse_auto_lap(saved.get("autoLap"))}
+
+
+def save_data(data):
+    # Write to a temp file then swap it in so a crash never leaves a half written file
+    tmp_path = STATE_PATH + ".tmp"
+    with open(tmp_path, "w") as file:
+        json.dump({"race": data["race"], "autoLap": data["autoLap"]}, file, indent=1)
+    os.replace(tmp_path, STATE_PATH)
+
+
+def load_state():
+    return load_data()["race"]
+
+
+def load_auto_lap():
+    return load_data()["autoLap"]
+
+
+def publish_auto_lap(settings):
+    redis_client.publish("sse", json.dumps({"type": "autoLap", "data": settings}))
+
+
+def current_line_race(state):
+    # The race a line placed or moved now belongs to. A line placed while no race is running is for the next race
+    return state["started_at"] if race_active(state) else None
+
+
+def claim_auto_lap_lines(state, settings):
+    # When a race starts, a line placed while no race was running carries into it. A line from an
+    # earlier race is cleared (the track may have changed), and auto lapping is turned off until
+    # it's placed again. Returns True if the settings changed
+    changed = False
+    for car in settings["cars"].values():
+        if car["line"] is None:
+            continue
+        if car["lineRace"] is None:
+            car["lineRace"] = state["started_at"]
+        else:
+            car.update(enabled=False, line=None, lineRace=None)
+        changed = True
+    return changed
+
+
+## Timing helpers ##
 def race_status(state):
     if state is None:
         return "Not Started"
@@ -278,7 +386,8 @@ def start_race(state, now):
         return state, "Race already started"
 
     cars = {car_id: {"start_ts": car_timestamp(car_id), "laps": [], "last_plus_at": None} for car_id in CARS}
-    return {"started_at": now, "ended_at": None, "paused_at": None, "paused_total": 0.0, "cars": cars}, None
+    state = {"started_at": now, "ended_at": None, "paused_at": None, "paused_total": 0.0, "cars": cars}
+    return state, None
 
 
 def stop_race(state, now):
@@ -371,14 +480,21 @@ def remove_lap(state, now, car_id):
 
 
 def change_state(change):
-    # Apply a change to the race state, save it, and broadcast the new timing
+    # Apply a change to the race state, save it, and broadcast the new timing.
+    # A new race also claims the auto lap lines, saved with it in the same write
     with redis_client.lock(STATE_LOCK, timeout=10, blocking_timeout=10):
-        state, error = change(load_state(), time.time())
+        data = load_data()
+        started_at = data["race"]["started_at"] if data["race"] else None
+        state, error = change(data["race"], time.time())
         if error:
             return state, error
-        save_state(state)
+        data["race"] = state
+        auto_lap_changed = state["started_at"] != started_at and claim_auto_lap_lines(state, data["autoLap"])
+        save_data(data)
 
     publish_timing(state)
+    if auto_lap_changed:
+        publish_auto_lap(data["autoLap"])
     return state, None
 
 
@@ -631,6 +747,47 @@ def lap_control(car_id, delta):
     return respond(lambda state, now: add_lap(state, now, car_id, lap_ts))
 
 
+@app.route("/api/autolap")
+def auto_lap_settings():
+    return jsonify(load_auto_lap())
+
+
+@app.route("/autolap", methods=["POST"])
+def auto_lap_control():
+    # Change the auto lap settings. Only the fields sent are changed, and every dashboard gets the result through SSE
+    if not is_authed():
+        return jsonify({"error": "Not authenticated"}), 401
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"error": "Invalid auto lap settings"}), 400
+
+    with redis_client.lock(STATE_LOCK, timeout=10, blocking_timeout=10):
+        data = load_data()
+        state = data["race"]
+        settings = data["autoLap"]
+        if "sync" in body:
+            settings["sync"] = body["sync"] is True
+        body_cars = body.get("cars") if isinstance(body.get("cars"), dict) else {}
+        for car_id, car in body_cars.items():
+            if car_id not in CARS or not isinstance(car, dict):
+                continue
+            saved = settings["cars"][car_id]
+            if "enabled" in car:
+                saved["enabled"] = car["enabled"] is True
+            if "line" in car:
+                line = valid_line(car["line"])
+                if line != saved["line"]:
+                    saved["line"] = line
+                    saved["lineRace"] = current_line_race(state) if line else None
+        try:
+            save_data(data)
+        except OSError as e:
+            return jsonify({"error": f"Can't save the auto lap settings: {e}"}), 500
+
+    publish_auto_lap(settings)
+    return jsonify(settings)
+
+
 def render_page(template):
     # Every page shares the top bar and settings in base.html
     return render_template(template, cars=CARS, late_packet_max=LATE_PACKET_MAX,
@@ -663,34 +820,126 @@ def is_leader():
     return False
 
 
-def record_telemetry(message):
-    # Every worker follows the telemetry, so car_timestamp() works in whichever worker handles a request
+def record_latest(data):
+    # Keep the car's newest packet, so car_timestamp() works in whichever worker handles a request.
+    timestamp = data.get("timestamp")
+    latest = latest_telemetry.get(data["id"])
+
+    # Packets older than the newest one are from the car's backlog, so they're skipped.
+    # Like isLatePacket in strategy.js, late packets that keep counting up are live instead
+    if latest and timestamp is not None and latest["timestamp"] is not None:
+        behind = latest["timestamp"] - timestamp
+        if 0 < behind < LATE_PACKET_MAX:
+            run = latest["late_run"]
+            if run and run[1] < timestamp <= run[1] + LATE_PACKET_RESYNC_STEP:
+                run[1] = timestamp
+            else:
+                run = latest["late_run"] = [timestamp, timestamp]
+            if run[1] - run[0] < LATE_PACKET_RESYNC:
+                return
+
+    # late_run is [first, last] car times of the late packets in a row that count up
+    latest_telemetry[data["id"]] = {"timestamp": timestamp, "received": time.time(), "late_run": None}
+
+
+def point_time(point):
+    return point[4]
+
+
+def add_map_point(data):
+    # Add a packet's GPS position to map_points (late packets too, where they belong).
+    # Returns the new point, or None without a GPS fix
+    points = map_points.get(data["id"])
+    x = finite_number(data.get("gpsX"))
+    y = finite_number(data.get("gpsY"))
+    timestamp = finite_number(data.get("timestamp"))
+    if points is None or data.get("fix") is not True or None in (x, y, timestamp):
+        return None
+
+    index = bisect.bisect_right(points, timestamp, key=point_time)
+    if index > 0 and points[index - 1][4] == timestamp:
+        return None  # Already have it
+    # Missing current is drawn as 0 A, like the dashboard does
+    point = [x, y, finite_number(data.get("current")) or 0.0, finite_number(data.get("speed")), timestamp]
+    points.insert(index, point)
+    if len(points) > MAP_POINTS:
+        points.pop(0)
+    return point
+
+
+def segments_cross(p1, p2, q1, q2):
+    # True if segment p1-p2 crosses segment q1-q2. Points are [x, y]
+    def side(a, b, c):
+        # Which side of the line a-b point c is on: 1, -1, or 0 if it's on the line
+        cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+        return (cross > 0) - (cross < 0)
+    # They cross when each segment's ends are on opposite sides of the other segment
+    return side(p1, p2, q1) * side(p1, p2, q2) < 0 and side(q1, q2, p1) * side(q1, q2, p2) < 0
+
+
+def check_auto_lap(car_id, point, settings):
+    # Mark a lap if the GPS steps into or out of a new point cross the car's auto lap line.
+    # A late packet's point lands between two older ones, so either step can be new.
+    # Every worker checks, and the second lap+ for the same crossing is rejected by add_lap
+    auto = settings["cars"].get(car_id)
+    if not auto or not auto["enabled"] or not auto["line"]:
+        return
+
+    points = map_points[car_id]
+    index = bisect.bisect_left(points, point[4], key=point_time)
+    if index >= len(points) or points[index] is not point:
+        return  # Too old to keep
+
+    before = points[index - 1] if index > 0 else None
+    after = points[index + 1] if index + 1 < len(points) else None
+    for start, end in [(before, point), (point, after)]:
+        if start is None or end is None:
+            continue
+        # A step across a gap in the data (a blackout that hasn't been filled in yet) cuts
+        # across the track, so it can't show where the car went
+        if end[4] - start[4] > AUTO_LAP_MAX_GAP:
+            continue
+        if not segments_cross(start, end, auto["line"][0], auto["line"][1]):
+            continue
+
+        state = load_state()
+        if race_status(state) != "Running":
+            return
+        car_state = state["cars"][car_id]
+        last_mark = car_state["laps"][-1]["car_ts"] if car_state["laps"] else car_state["start_ts"]
+        triggered = auto_lap_triggered.get(car_id)
+        if triggered and triggered[0] == state["started_at"]:
+            last_mark = max(last_mark, triggered[1])
+        crossed_at = end[4]  # When the point after the line was recorded
+        if crossed_at - last_mark < AUTO_LAP_MIN_SECONDS:
+            continue
+
+        auto_lap_triggered[car_id] = (state["started_at"], crossed_at)
+        _, error = change_state(lambda race_state, now: add_lap(race_state, now, car_id, crossed_at))
+        if error and not error.startswith("Lap already marked"):
+            print(f"Auto lap for {car_id} not marked:", error)
+        return
+
+
+def record_telemetry(message, auto_lap):
+    # Every worker follows the telemetry, so each has the cars' latest timestamps and GPS points
     try:
         event = json.loads(message["data"])
         if event.get("type") != "telemetry":
             return
-
         data = event["data"]
-        timestamp = data.get("timestamp")
-        latest = latest_telemetry.get(data["id"])
-
-        # Packets older than the newest one are from the car's backlog, so they're skipped.
-        # Like isLatePacket in strategy.js, late packets that keep counting up are live instead
-        if latest and timestamp is not None and latest["timestamp"] is not None:
-            behind = latest["timestamp"] - timestamp
-            if 0 < behind < LATE_PACKET_MAX:
-                run = latest["late_run"]
-                if run and run[1] < timestamp <= run[1] + LATE_PACKET_RESYNC_STEP:
-                    run[1] = timestamp
-                else:
-                    run = latest["late_run"] = [timestamp, timestamp]
-                if run[1] - run[0] < LATE_PACKET_RESYNC:
-                    return
-
-        # late_run is [first, last] car times of the late packets in a row that count up
-        latest_telemetry[data["id"]] = {"timestamp": timestamp, "received": time.time(), "late_run": None}
+        record_latest(data)
+        point = add_map_point(data)
     except (ValueError, KeyError, TypeError):
-        pass
+        return
+
+    if point is None:
+        return
+    try:
+        check_auto_lap(data["id"], point, auto_lap)
+    except Exception as e:
+        print("Auto lap error:", e)
+        set_server_error(f"Automatic lapping failed for {CARS[data['id']]['name']}: {e}")
 
 
 def timing_loop():
@@ -701,12 +950,14 @@ def timing_loop():
                 pubsub = redis_client.pubsub(ignore_subscribe_messages=True)
                 pubsub.subscribe("sse")
 
-            # Track telemetry from station.py until it's time for the next broadcast
+            # Track telemetry from station.py until it's time for the next broadcast.
+            # The auto lap settings are reread each tick, so changes from any worker are picked up
+            auto_lap = load_auto_lap()
             next_tick = time.time() + TIMING_INTERVAL
             while (remaining := next_tick - time.time()) > 0:
                 message = pubsub.get_message(timeout=remaining)
                 if message:
-                    record_telemetry(message)
+                    record_telemetry(message, auto_lap)
 
             if is_leader():
                 publish_timing(load_state())

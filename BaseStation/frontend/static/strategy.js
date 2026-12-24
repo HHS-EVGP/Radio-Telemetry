@@ -58,9 +58,8 @@ function newCarState() {
     mapHover: null, // The map point under the pointer, shown in the map tooltip
     mapView: null, // How the map fits GPS meters to canvas pixels, from drawMap
     mapDrag: null, // The auto lap line drag in progress
-    // line is two [x, y] GPS points, lineRace is the race it was placed in (null if no race
-    // was running), and triggeredAt is the race time of the last lap this page marked from the line
-    autoLap: { enabled: false, line: null, lineRace: null, triggeredAt: null },
+    // The auto lap settings from the server (which marks the laps). line is two [x, y] GPS points
+    autoLap: { enabled: false, line: null },
   };
 }
 
@@ -105,7 +104,6 @@ function resetMetrics(startedAt) {
     const fresh = newCarState();
     Object.assign(car, Object.fromEntries(SAVED_TEMPLATE.map((key) => [key, fresh[key]])));
     car.batt.lowCount = 0;
-    car.autoLap.triggeredAt = null;
     car.dataT = null;
 
     const savedCar = saved?.startedAt === startedAt ? saved.cars?.[carId] : null;
@@ -114,11 +112,6 @@ function resetMetrics(startedAt) {
       Object.assign(car.batt, savedCar.batt);
     }
     drawMap(carId);
-  }
-
-  if (claimAutoLapLines()) {
-    saveAutoLap();
-    Object.entries(cars).forEach(([carId, car]) => setAutoLap(carId, car.autoLap.enabled));
   }
 }
 
@@ -292,6 +285,8 @@ function updateLaps(carId, laps, lastLapAt) {
 
 // When true, every car's auto lap line is kept at the same spot on the track
 let autoLapSync = false;
+// The auto lap controls and lines only show on a page with the race controls unlocked
+let autoLapAuthed = false;
 
 // Copy one car's auto lap line to every other car. If it doesn't have a line yet, it takes another car's
 function syncAutoLapLines(carId) {
@@ -300,104 +295,60 @@ function syncAutoLapLines(carId) {
   if (!source) return;
   for (const car of Object.values(cars)) {
     car.autoLap.line = source.autoLap.line.map((end) => [...end]);
-    car.autoLap.lineRace = source.autoLap.lineRace;
   }
 }
 
-// The race a line placed or moved now belongs to. A line placed while no race is running is for the next race
-function currentLineRace() {
-  return raceActive() ? race.startedAt : null;
-}
-
-// Like the map, a line from an earlier race is cleared when a new race starts, and auto lapping
-// is turned off until it's placed again. A line placed while no race was running carries into
-// the race. Returns true if any line changed
-function claimAutoLapLines() {
-  if (race.startedAt == null) return false;
-  let changed = false;
-  for (const car of Object.values(cars)) {
-    const auto = car.autoLap;
-    if (!auto.line) continue;
-    if (auto.lineRace == null && raceActive()) {
-      auto.lineRace = race.startedAt;
-      changed = true;
-    } else if (auto.lineRace != null && auto.lineRace !== race.startedAt) {
-      auto.line = null;
-      auto.lineRace = null;
-      auto.enabled = false;
-      changed = true;
-    }
+// The server marks the auto laps (so they're counted even with no dashboard open), and keeps the
+// settings for every dashboard. It also clears a line from an earlier race when a new race starts
+function applyAutoLap(settings) {
+  autoLapSync = settings?.sync === true;
+  for (const [carId, saved] of Object.entries(settings?.cars ?? {})) {
+    const car = carState(carId);
+    if (car.mapDrag) continue; // Don't move the line out from under a drag, the drag sends its own
+    car.autoLap.line = saved.line ?? null;
+    car.autoLap.enabled = autoLapAuthed && saved.enabled === true;
   }
-  return changed;
+  setAutoLapSync(autoLapSync);
+  Object.entries(cars).forEach(([carId, car]) => setAutoLap(carId, car.autoLap.enabled));
 }
 
-// The auto lap toggles and lines are saved separately from the race metrics. The toggles carry
-// over between races, and the lines are cleared by claimAutoLapLines when a new race starts
-function saveAutoLap() {
-  const saved = { sync: autoLapSync, cars: {} };
+async function loadAutoLap() {
+  try {
+    applyAutoLap(await fetchJson("/api/autolap"));
+  } catch (err) {
+    console.error("Error loading auto lap settings:", err);
+  }
+}
+
+// Send this page's auto lap settings to the server, which sends them on to every dashboard
+async function saveAutoLap() {
+  if (!autoLapAuthed) return;
+  const body = { sync: autoLapSync, cars: {} };
   for (const [carId, car] of Object.entries(cars)) {
-    const { enabled, line, lineRace } = car.autoLap;
-    saved.cars[carId] = { enabled, line, lineRace };
+    body.cars[carId] = { enabled: car.autoLap.enabled, line: car.autoLap.line };
   }
   try {
-    localStorage.setItem(AUTO_LAP_KEY, JSON.stringify(saved));
+    const response = await fetch("/autolap", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (response.status === 401) {
+      showControls(false);
+      return;
+    }
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      alert(data.error ?? "Couldn't save the auto lap settings");
+    }
   } catch (err) {
     console.error("Error saving auto lap settings:", err);
+    alert("Unable to reach the server");
   }
-}
-
-function loadAutoLap() {
-  let saved = null;
-  try {
-    saved = JSON.parse(localStorage.getItem(AUTO_LAP_KEY));
-  } catch (err) {
-    saved = null;
-  }
-  autoLapSync = saved?.sync === true;
-  for (const [carId, car] of Object.entries(cars)) {
-    const savedCar = saved?.cars?.[carId];
-    car.autoLap.enabled = savedCar?.enabled === true;
-    if (savedCar?.line) {
-      car.autoLap.line = savedCar.line;
-      car.autoLap.lineRace = savedCar.lineRace ?? null;
-    }
-  }
-  if (claimAutoLapLines()) saveAutoLap();
-}
-
-// Check the GPS steps into and out of a new track point (from updateMetrics) against the car's
-// auto lap line. A late packet's point lands between two older ones, so either step can be new.
-// Returns the car timestamp of the crossing if a lap should be marked, otherwise undefined
-function autoLapCrossing(carId, trackPoint) {
-  const car = carState(carId);
-  const auto = car.autoLap;
-  if (!trackPoint) return undefined; // No GPS fix
-  if (!auto.enabled || !auto.line) return undefined;
-  if (race.status !== "Running" || car.dataT == null) return undefined;
-
-  const index = car.track.lastIndexOf(trackPoint);
-  if (index < 0) return undefined;
-
-  const stepIn = [car.track[index - 1], trackPoint];
-  const stepOut = [trackPoint, car.track[index + 1]];
-  for (const [from, to] of [stepIn, stepOut]) {
-    if (!from || !to) continue;
-    // A step across a gap in the data (a blackout that hasn't been filled in yet) cuts
-    // across the track, so it can't show where the car went
-    if (to[2] - from[2] > AUTO_LAP_MAX_GAP) continue;
-    if (!segmentsCross(from, to, auto.line[0], auto.line[1])) continue;
-
-    const t = raceSecondsAt(car, to[2]); // When the point after the line was recorded
-    const lastMark = Math.max(car.lap?.startT ?? 0, auto.triggeredAt ?? 0);
-    if (t - lastMark < AUTO_LAP_MIN_SECONDS) continue;
-    auto.triggeredAt = t;
-    return to[2];
-  }
-  return undefined;
 }
 
 // Add a packet to the car's history. late is true for a packet older than the one on display,
-// which only fills in the history. Returns the packet's point in car.track, or null without a GPS fix
+// which only fills in the history
 function updateMetrics(carId, data, late = false) {
   const car = carState(carId);
   const timestamp = toNum(data.timestamp);
@@ -451,9 +402,8 @@ function updateMetrics(carId, data, late = false) {
   const pointCurrent = Number.isFinite(current) ? current : 0;
   const pointSpeed = Number.isFinite(speed) ? speed : null;
   const point = [x, y, pointCurrent, pointSpeed, pointTime];
-  const trackPoint = [x, y, pointTime];
   if (hasPosition) {
-    insertByTime(car.track, trackPoint, (entry) => entry[2]);
+    insertByTime(car.track, [x, y, pointTime], (entry) => entry[2]);
     if (car.track.length > TRACK_POINTS) car.track.shift();
     insertByTime(car.trail, point, (entry) => entry[4]);
     if (car.trail.length > TRAIL_POINTS) car.trail.shift();
@@ -467,8 +417,6 @@ function updateMetrics(carId, data, late = false) {
     const lap = car.laps.find((rec) => rec.points && isDuringLap(rec, t));
     if (lap) insertByTime(lap.points, point, (entry) => entry[4]);
   }
-
-  return hasPosition ? trackPoint : null;
 }
 
 function budgetTone(percent) {
