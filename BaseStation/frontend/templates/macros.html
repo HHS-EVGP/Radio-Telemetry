@@ -1,0 +1,60 @@
+{# Small pieces of HTML shared by the pages. Import them with {% from "macros.html" import stat, meter %} #}
+
+{# One labeled value, like "Voltage 52.1 V". `id` goes on the value span so the scripts can fill it in;
+   `placeholder` shows until data arrives, and the unit span is left out when `unit` is empty #}
+{% macro stat(id, label, unit="", placeholder="—") %}
+<div>
+  <p class="stat-label">{{ label }}</p>
+  <p class="stat-value"><span id="{{ id }}">{{ placeholder }}</span>{% if unit %}<span class="unit">{{ unit }}</span>{% endif %}</p>
+</div>
+{% endmacro %}
+
+{# A shaded tile with a big number: a label above and a note below (`note_id` lets the scripts fill the note in) #}
+{% macro tile(id, label, unit="", note="", note_id=None) %}
+<div class="tile max-sm:p-2.5">
+  <p class="stat-label">{{ label }}</p>
+  <p class="tile-value text-2xl"><span id="{{ id }}">—</span>{% if unit %}<span class="unit text-sm">{{ unit }}</span>{% endif %}</p>
+  <p class="stat-label"{% if note_id %} id="{{ note_id }}"{% endif %}>{{ note or "&nbsp;"|safe }}</p>
+</div>
+{% endmacro %}
+
+{# Horizontal bar that starts empty. The scripts set the width of the fill (`id`) and moves the optional
+   target marker (`mark_id`). `size` adds extra classes, such as a height #}
+{% macro meter(id, mark_id=None, size="") %}
+<div class="meter {{ size }}">
+  <div id="{{ id }}" class="meter-fill" style="width: 0%"></div>
+  {% if mark_id %}<div id="{{ mark_id }}" class="meter-mark" style="left: 66.67%"></div>{% endif %}
+</div>
+{% endmacro %}
+
+{# Vertical bar for a pedal, with its percent and name below. The scripts set the height of `id`Bar
+   and the text of `id`. `color` is the fill's background class #}
+{% macro pedal(id, label, color) %}
+<div class="flex flex-col items-center gap-1">
+  <div class="pedal">
+    <div id="{{ id }}Bar" class="pedal-fill {{ color }}" style="height: 0%"></div>
+  </div>
+  <p class="num text-xs font-semibold"><span id="{{ id }}">—</span>%</p>
+  <p class="text-[10px] text-muted">{{ label }}</p>
+</div>
+{% endmacro %}
+
+{# Warning triangle for the alerts in the top bar #}
+{% macro warn_icon() %}
+<svg viewBox="0 0 24 24" class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01" />
+</svg>
+{% endmacro %}
+
+{# Car name with its color bar and id. The pills on the right come from the {% call %} block that uses it #}
+{% macro car_heading(car_id, name) %}
+<div class="flex flex-wrap items-center justify-between gap-2 px-1">
+  <h2 class="flex items-center gap-2 text-xl font-bold">
+    <span class="h-6 w-1.5 rounded-full bg-(--car)"></span>{{ name }}
+    <span class="font-mono text-xs font-normal text-muted">{{ car_id }}</span>
+  </h2>
+  <div class="flex flex-wrap items-center gap-2">
+    {{ caller() }}
+  </div>
+</div>
+{% endmacro %}

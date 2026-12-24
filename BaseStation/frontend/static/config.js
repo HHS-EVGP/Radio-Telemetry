@@ -45,6 +45,21 @@ const AUTO_LAP_KEY = "evgpAutoLap";
 const AUTO_LAP_MIN_SECONDS = 5; // Race seconds after a lap mark before the auto lap line can mark another (stops GPS jitter on the line from double counting)
 const AUTO_LAP_MAX_GAP = 3; // Seconds between two GPS points before the step between them is too long to trust for a line crossing
 
+// Lap analysis page (/laps)
+const PACKET_RATE = 5; // Packets per second the car sends (one per GPS update), for the data received percents
+const LAPS_REFRESH_SECONDS = 10; // How often the laps are reloaded while the race is running
+const FULL_THROTTLE = 95; // Percent of throttle that counts as full throttle
+const COAST_PEDAL = 5; // Throttle percent below which the car is coasting (when the brake isn't on, see BRAKE_ON)
+const LAP_CHART_GAP = 2; // Seconds between points that breaks the lines in the lap charts (missing data)
+const DATA_LOW_PERCENT = 90; // Percent of a lap's packets in the database below which the lap's numbers are marked as uncertain
+
+// Diagnostics page (/diagnostic)
+const RATE_HISTORY_SECONDS = 120; // Seconds shown in the packets per second chart
+const FIELD_HISTORY_SECONDS = 60; // Seconds of each field's values kept for its valid percent and sparkline
+const GAP_SECONDS = 1; // Car seconds between live packets that count as a gap in the link
+const GAP_LIST_LENGTH = 8; // Recent gaps listed for each car
+const DIAGNOSTIC_POLL_SECONDS = 3; // How often the database and receiver health is checked
+
 // Numeric telemetry fields and their decimal places. Each one is shown in the element with id <carId><field>
 const NUMERIC_FIELDS = {
   throttle: 0, brake: 0,

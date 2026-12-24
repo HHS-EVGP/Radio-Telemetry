@@ -93,6 +93,11 @@ if redis_client.set(SERVER_KEY, server_id, get=True) != server_id.encode():
 # Latest telemetry seen per car (in this worker): {car_id: {"timestamp", "received"}}
 latest_telemetry = {}
 
+# Energy and distance of each lap read from the database (in this worker):
+# {(car_id, startTs, endTs, complete): energy}, read again when the lap's row count changes
+lap_energy_cache = {}
+LAP_ENERGY_CACHE_MAX = 1000
+
 
 ## Race state persistence ##
 # State is None when no race has been started, otherwise:
@@ -104,7 +109,8 @@ latest_telemetry = {}
 #   "cars": {car_id: {
 #       "start_ts": car timestamp when the race started,
 #       "laps": [{"race_time": race time at the lap, "car_ts": car timestamp at the lap}],
-#       "last_plus_at": server time of the last lap+, or None if a lap- came after it
+#       "last_plus_at": server time of the last lap+, or None if a lap- came after it,
+#       "end_ts": car timestamp when the race was stopped (only once it's stopped)
 #   }}
 # }
 def load_state():
@@ -128,6 +134,13 @@ def save_state(state):
 
 
 ## Timing helpers ##
+def finite_number(value):
+    # The value as a float if it's a finite number, otherwise None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return float(value)
+
+
 def race_status(state):
     if state is None:
         return "Not Started"
@@ -278,7 +291,9 @@ def stop_race(state, now):
     state["ended_at"] = now
 
     for car_id in CARS:
-        sync_db_laps(car_id, state["cars"][car_id], end_ts=car_timestamp(car_id))
+        car_state = state["cars"][car_id]
+        car_state["end_ts"] = car_timestamp(car_id)
+        sync_db_laps(car_id, car_state, end_ts=car_state["end_ts"])
     return state, None
 
 
@@ -374,6 +389,204 @@ def respond(change):
     return jsonify(build_timing(state))
 
 
+## Lap analysis and diagnostics data ##
+# Columns sent to the laps page for each point, and the decimals they're rounded to (None to leave as is)
+LAP_POINT_FIELDS = {
+    "timestamp": 3, "fix": None, "gpsX": 1, "gpsY": 1, "speed": 2, "current": 2, "voltage": 2,
+    "throttle": 0, "brake": 0, "wattHrs": 3, "distance": 4,
+}
+DB_RECENT_SECONDS = 60  # Car seconds of rows counted as recent on the diagnostics page
+
+
+def open_db_readonly():
+    # Read only, so a missing database raises sqlite3.Error instead of being created here
+    return sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True, timeout=5)
+
+
+def race_end_ts(state, car_state):
+    # Car timestamp where the race's last lap ends, or None while the race is running
+    if state["ended_at"] is None:
+        return None
+    if "end_ts" in car_state:
+        return car_state["end_ts"]
+    # Races stopped before end_ts was saved: the car clock moves with the server clock
+    return car_state["start_ts"] + state["ended_at"] - state["started_at"]
+
+
+def race_laps(state, car_id):
+    # Every lap of the race for one car, numbered from 1. Points from start_ts up to (but not
+    # including) end_ts are in the lap. The last lap is open (no endTs) while the race runs
+    car_state = state["cars"][car_id]
+    marks = car_state["laps"]
+    starts_ts = [car_state["start_ts"]] + [lap["car_ts"] for lap in marks]
+    starts_t = [0.0] + [lap["race_time"] for lap in marks]
+    elapsed = race_elapsed(state, time.time())
+
+    laps = []
+    for index, (start_ts, start_t) in enumerate(zip(starts_ts, starts_t)):
+        closed = index < len(marks)
+        laps.append({
+            "number": index + 1,
+            "startTs": start_ts,
+            "endTs": starts_ts[index + 1] if closed else race_end_ts(state, car_state),
+            "startT": start_t,  # Race seconds at the start of the lap
+            "seconds": (starts_t[index + 1] if closed else elapsed) - start_t,
+            "complete": closed,  # Ended by a lap mark, not by the race stopping or still going
+        })
+    return laps
+
+
+def lap_range(lap):
+    # SQL condition and values for the points in a lap. The race's last lap includes its end
+    if lap["endTs"] is None:
+        return "timestamp >= ?", [lap["startTs"]]
+    end = "<" if lap["complete"] else "<="
+    return f"timestamp >= ? AND timestamp {end} ?", [lap["startTs"], lap["endTs"]]
+
+
+def round_value(value, decimals):
+    if decimals is None or not isinstance(value, float):
+        return value
+    return round(value, decimals)
+
+
+def total_change(values, max_drop):
+    # How much a total from the car (like wattHrs) went up over the values. A drop of more than
+    # max_drop from one value to the next is the total starting over (the car restarted), so it's skipped
+    change = None
+    previous = None
+    for value in values:
+        if finite_number(value) is None:
+            continue
+        if previous is not None and previous - value <= max_drop:
+            change += value - previous
+        elif previous is None:
+            change = 0.0
+        previous = value
+    return change
+
+
+def lap_energy(con, car_id, lap):
+    # A lap's row count, and its energy and distance from the car's totals in the database:
+    # {"count", "startWh", "wh", "miles"}. Regen can lower the energy a little, but never 1 Wh between packets
+    where, values = lap_range(lap)
+    key = (car_id, lap["startTs"], lap["endTs"], lap["complete"])
+    count = con.execute(f"SELECT COUNT(*) FROM {car_id} WHERE {where}", values).fetchone()[0]
+    cached = lap_energy_cache.get(key)
+    if cached and cached["count"] == count:
+        return cached
+
+    rows = con.execute(f"SELECT wattHrs, distance FROM {car_id} WHERE {where} ORDER BY timestamp", values).fetchall()
+    watt_hrs = [row[0] for row in rows]
+    energy = {
+        "count": len(rows),
+        "startWh": next((value for value in watt_hrs if finite_number(value) is not None), None),
+        "wh": total_change(watt_hrs, 1),
+        "miles": total_change([row[1] for row in rows], 0.01),
+    }
+    if len(lap_energy_cache) >= LAP_ENERGY_CACHE_MAX:
+        lap_energy_cache.clear()
+    lap_energy_cache[key] = energy
+    return energy
+
+
+@app.route("/api/laps/<car_id>")
+def lap_list(car_id):
+    # The race's laps with how many points each has (so the laps page can tell which laps changed),
+    # and their energy and distance (lap_energy)
+    if car_id not in CARS:
+        return jsonify({"error": "Invalid car"}), 404
+    state = load_state()
+    if state is None:
+        return jsonify({"status": race_status(state), "startedAt": None, "laps": []})
+
+    laps = race_laps(state, car_id)
+    try:
+        con = open_db_readonly()
+        try:
+            for lap in laps:
+                lap.update(lap_energy(con, car_id, lap))
+        finally:
+            con.close()
+    except sqlite3.Error as e:
+        return jsonify({"error": f"Can't read the database: {e}"}), 503
+
+    return jsonify({"status": race_status(state), "startedAt": state["started_at"], "laps": laps})
+
+
+@app.route("/api/laps/<car_id>/points")
+def lap_points(car_id):
+    # Points for the laps in ?laps=1,2,3, as {lap number: {field: [values in time order]}}
+    if car_id not in CARS:
+        return jsonify({"error": "Invalid car"}), 404
+    state = load_state()
+    if state is None:
+        return jsonify({"laps": {}})
+
+    try:
+        wanted = {int(number) for number in request.args.get("laps", "").split(",") if number}
+    except ValueError:
+        return jsonify({"error": "Invalid lap numbers"}), 400
+
+    fields = list(LAP_POINT_FIELDS)
+    result = {}
+    try:
+        con = open_db_readonly()
+        try:
+            for lap in race_laps(state, car_id):
+                if lap["number"] not in wanted:
+                    continue
+                where, values = lap_range(lap)
+                rows = con.execute(f"SELECT {', '.join(fields)} FROM {car_id} WHERE {where} ORDER BY timestamp",
+                                   values).fetchall()
+                result[lap["number"]] = {field: [round_value(row[index], LAP_POINT_FIELDS[field]) for row in rows]
+                                         for index, field in enumerate(fields)}
+        finally:
+            con.close()
+    except sqlite3.Error as e:
+        return jsonify({"error": f"Can't read the database: {e}"}), 503
+
+    return jsonify({"laps": result})
+
+
+def database_health():
+    # Size of the database and the rows saved for each car, for the diagnostics page
+    if not os.path.exists(DB_PATH):
+        return {"exists": False, "error": "Database file is missing", "cars": {}}
+
+    health = {"exists": True, "size": os.path.getsize(DB_PATH), "error": None, "cars": {}}
+    try:
+        con = open_db_readonly()
+    except sqlite3.Error as e:
+        health["error"] = f"Can't open the database: {e}"
+        return health
+
+    try:
+        for car_id in CARS:
+            try:
+                rows, newest = con.execute(f"SELECT COUNT(*), MAX(timestamp) FROM {car_id}").fetchone()
+                recent = 0
+                if newest is not None:
+                    recent = con.execute(f"SELECT COUNT(*) FROM {car_id} WHERE timestamp > ?",
+                                         [newest - DB_RECENT_SECONDS]).fetchone()[0]
+                health["cars"][car_id] = {"rows": rows, "newest": newest, "recent": recent, "error": None}
+            except sqlite3.Error as e:
+                health["cars"][car_id] = {"rows": None, "newest": None, "recent": None, "error": str(e)}
+    finally:
+        con.close()
+    return health
+
+
+@app.route("/api/diagnostic")
+def diagnostic_data():
+    return jsonify({
+        "receiver": receiver_status(),
+        "serverError": server_error(),
+        "database": database_health(),
+        "dbRecentSeconds": DB_RECENT_SECONDS,
+    })
+
+
 ## Routes ##
 def is_authed():
     return bool(redis_client.sismember(AUTHED_USERS_KEY, request.remote_addr))
@@ -418,10 +631,25 @@ def lap_control(car_id, delta):
     return respond(lambda state, now: add_lap(state, now, car_id, lap_ts))
 
 
+def render_page(template):
+    # Every page shares the top bar and settings in base.html
+    return render_template(template, cars=CARS, late_packet_max=LATE_PACKET_MAX,
+                           late_packet_resync=LATE_PACKET_RESYNC, late_packet_resync_step=LATE_PACKET_RESYNC_STEP)
+
+
 @app.route("/")
 def dashboard():
-    return render_template("dashboard.html", cars=CARS, late_packet_max=LATE_PACKET_MAX,
-                           late_packet_resync=LATE_PACKET_RESYNC, late_packet_resync_step=LATE_PACKET_RESYNC_STEP)
+    return render_page("dashboard.html")
+
+
+@app.route("/laps")
+def laps_page():
+    return render_page("laps.html")
+
+
+@app.route("/diagnostic")
+def diagnostic_page():
+    return render_page("diagnostic.html")
 
 
 ## Periodic timing broadcast ##

@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+{% from "macros.html" import tile, car_heading %}
+
+{% block title %}HHS EVGP Diagnostics{% endblock %}
+{% block subtitle %}Diagnostics{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='strategy.js') }}"></script>
+<script src="{{ url_for('static', filename='diagnostic.js') }}"></script>
+{% endblock %}
+
+{# A part of the base station with a status dot, its state, and a note. diagnostic.js fills in
+   `id`, `id`Dot, and `id`Note #}
+{% macro health(id, label) %}
+<div class="tile">
+  <p class="stat-label">{{ label }}</p>
+  <p class="mt-1 flex items-center gap-2 font-semibold"><span id="{{ id }}Dot" class="status-dot"></span><span id="{{ id }}">—</span></p>
+  <p id="{{ id }}Note" class="mt-0.5 truncate text-xs text-muted">&nbsp;</p>
+</div>
+{% endmacro %}
+
+{# The data link and every raw value for one car. Element ids start with `car_id` like on the dashboard #}
+{% macro car_diagnostics(car_id, name, accent) %}
+<div class="{{ accent }} flex min-w-0 flex-col gap-4">
+  {% call car_heading(car_id, name) %}
+  {# The dot blinks each time a packet arrives #}
+  <span id="{{ car_id }}live" class="pill pill-gray"><span id="{{ car_id }}liveDot" class="live-dot"></span><span id="{{ car_id }}liveText">No data</span></span>
+  {% endcall %}
+
+  <!-- Radio link health -->
+  <section class="card">
+    <h3 class="card-title">Data link
+      <button type="button" class="btn px-2 py-0.5 text-xs normal-case" data-reset="{{ car_id }}" title="Start the counts and charts over">Reset</button>
+    </h3>
+    <div class="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">
+      {{ tile(car_id ~ "rate", "Packet rate", "/s", note_id=car_id ~ "rateNote") }}
+      {{ tile(car_id ~ "received", "Packets received", note_id=car_id ~ "receivedNote") }}
+      {{ tile(car_id ~ "latePct", "Late packets", "%", note_id=car_id ~ "lateNote") }}
+      {{ tile(car_id ~ "lastAge", "Last packet", "s ago", note_id=car_id ~ "lastAgeNote") }}
+      {{ tile(car_id ~ "longestGap", "Longest gap", "s", note_id=car_id ~ "gapNote") }}
+      {{ tile(car_id ~ "clockOffset", "Clock offset", "s", note_id=car_id ~ "clockNote") }}
+    </div>
+
+    <div class="mt-4 grid gap-4 sm:grid-cols-3">
+      <div class="min-w-0 sm:col-span-2">
+        <p class="mb-1 text-sm font-medium">Packets per second</p>
+        <div class="legend">
+          <span class="legend-item"><span class="h-0.5 w-4 bg-(--car)"></span><span><b>All</b> packets</span></span>
+          <span class="legend-item"><span class="h-0.5 w-4 bg-amber-500"></span><span><b>Late</b> (backlog)</span></span>
+          <span class="legend-item"><span class="h-0 w-4 border-t-2 border-dashed border-slate-400"></span><span>Car sends <span data-config="packetRate">5</span>/s</span></span>
+        </div>
+        <svg id="{{ car_id }}rateChart" class="h-40 w-full text-muted" role="img" aria-label="Packets received per second"></svg>
+      </div>
+      <div>
+        <p class="mb-1 text-sm font-medium">On time vs. late</p>
+        <svg id="{{ car_id }}latePie" viewBox="-50 -50 100 100" class="mx-auto w-32 sm:w-full sm:max-w-40" role="img" aria-label="Share of packets on time and late"></svg>
+        <div class="mt-2 space-y-0.5 text-xs">
+          <p class="flex items-center gap-1.5"><span class="size-2.5 rounded-full bg-emerald-500"></span>On time <b id="{{ car_id }}onTimeCount" class="num ml-auto">0</b></p>
+          <p class="flex items-center gap-1.5"><span class="size-2.5 rounded-full bg-amber-500"></span>Late <b id="{{ car_id }}lateCount" class="num ml-auto">0</b></p>
+        </div>
+      </div>
+    </div>
+
+    <div class="mt-4 border-t border-slate-200 pt-3 dark:border-slate-800">
+      <p class="mb-1 text-sm font-medium">Recent gaps <span class="text-xs font-normal text-muted">(over <span data-config="gapSeconds">1</span> s of car time between live packets)</span></p>
+      <table class="data-table num">
+        <thead>
+          <tr>
+            <th>Car time</th>
+            <th>Length</th>
+            <th title="Packets missed during the gap that the car has sent since from its backlog">Filled in later</th>
+          </tr>
+        </thead>
+        <tbody id="{{ car_id }}gaps"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Every field in the latest packet -->
+  <section class="card">
+    <h3 class="card-title">Raw values
+      <span class="text-xs font-normal tracking-normal normal-case">As received, from the latest live packet</span>
+    </h3>
+    <div class="legend">
+      <span class="legend-item"><span class="status-dot bg-good"></span><span>Coming through</span></span>
+      <span class="legend-item"><span class="status-dot bg-warn"></span><span>Sometimes missing or suspicious</span></span>
+      <span class="legend-item"><span class="status-dot bg-bad"></span><span>Missing</span></span>
+      <span class="legend-item"><span class="status-dot"></span><span>No data yet</span></span>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th class="w-0"><span class="sr-only">Status</span></th>
+            <th>Field</th>
+            <th class="text-right">Value</th>
+            <th>Unit</th>
+            <th class="text-right" title="Share of recent packets with a value (not null)">Valid</th>
+            <th class="text-right" title="Time since the value last changed">Changed</th>
+            <th class="max-sm:hidden">Last <span data-config="fieldHistorySeconds">60</span> s</th>
+          </tr>
+        </thead>
+        <tbody id="{{ car_id }}fields"></tbody>
+      </table>
+    </div>
+    <p class="mt-3 text-xs text-muted">Hover a status dot to see why it's that color. Valid is the share of packets in the last <span data-config="fieldHistorySeconds">60</span> seconds that had a value.</p>
+  </section>
+</div>
+{% endmacro %}
+
+{% block content %}
+  <!-- Server, receiver, and database -->
+  <section class="card">
+    <h3 class="card-title">Base station
+      <span id="healthUpdated" class="text-xs font-normal tracking-normal normal-case">—</span>
+    </h3>
+    <div class="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
+      {{ health("streamHealth", "Server events") }}
+      {{ health("receiverHealth", "Receiver (station.py)") }}
+      {{ health("serverHealth", "Web server") }}
+      {{ health("databaseHealth", "Database") }}
+    </div>
+    <div class="mt-3 overflow-x-auto">
+      <table class="data-table num">
+        <thead>
+          <tr>
+            <th class="w-0"><span class="sr-only">Status</span></th>
+            <th>Car</th>
+            <th class="text-right">Rows saved</th>
+            <th class="text-right" title="Car time of the newest row in the database">Newest row</th>
+            <th class="text-right" title="Behind the newest packet this page got, in car time">Behind live</th>
+            <th class="text-right">Rows, last <span id="dbRecentSeconds">60</span> s</th>
+            <th class="text-right">Packets here, last <span data-config="fieldHistorySeconds">60</span> s</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for car_id, car in cars.items() %}
+          <tr class="{{ car.accent }}">
+            <td><span id="{{ car_id }}dbDot" class="status-dot"></span></td>
+            <td class="font-sans font-semibold"><span class="mr-1.5 inline-block size-2.5 rounded-full bg-(--car)"></span>{{ car.name }}</td>
+            <td id="{{ car_id }}dbRows" class="text-right">—</td>
+            <td id="{{ car_id }}dbNewest" class="text-right">—</td>
+            <td id="{{ car_id }}dbBehind" class="text-right">—</td>
+            <td id="{{ car_id }}dbRecent" class="text-right">—</td>
+            <td id="{{ car_id }}pageRecent" class="text-right">—</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <div class="grid gap-4 lg:grid-cols-2">
+    {% for car_id, car in cars.items() %}
+    {{ car_diagnostics(car_id, car.name, car.accent) }}
+    {% endfor %}
+  </div>
+{% endblock %}

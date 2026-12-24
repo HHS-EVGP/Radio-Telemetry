@@ -1,0 +1,182 @@
+{% extends "base.html" %}
+{% from "macros.html" import stat, tile, car_heading %}
+
+{% block title %}HHS EVGP Laps{% endblock %}
+{% block subtitle %}Lap analysis{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='strategy.js') }}"></script>
+<script src="{{ url_for('static', filename='visuals.js') }}"></script>
+<script src="{{ url_for('static', filename='laps.js') }}"></script>
+{% endblock %}
+
+{# Every lap of the race for one car, from the database: a chart of all the laps, the selected lap's
+   map, speed and current, and pedals, and a table of every lap. Element ids start with `car_id`
+   like on the dashboard, and laps.js fills them in #}
+{% macro lap_section(car_id, name, accent) %}
+<section class="{{ accent }} flex min-w-0 flex-col gap-4">
+  {% call car_heading(car_id, name) %}
+  <span id="{{ car_id }}lapsStatus" class="pill pill-gray">Loading…</span>
+  {% endcall %}
+
+  <!-- Every lap's energy, click a bar to select the lap -->
+  <section class="card">
+    <h3 class="card-title">Every lap
+      <span class="text-xs font-normal tracking-normal normal-case">Click a bar to see that lap below</span>
+    </h3>
+    <!-- Key: each swatch is drawn like the chart part it describes -->
+    <div class="legend">
+      <span class="legend-item">
+        <span class="flex items-end gap-0.5">
+          <span class="h-3.5 w-1.5 rounded-sm bg-emerald-500"></span>
+          <span class="h-3.5 w-1.5 rounded-sm bg-red-500"></span>
+          <span class="h-3.5 w-1.5 rounded-sm bg-slate-400 dark:bg-slate-600"></span>
+        </span>
+        <span><b>Bar:</b> Wh used (red is over the allowed Wh, gray means a partial lap)</span>
+      </span>
+      <span class="legend-item">
+        <span class="h-0.5 w-4 bg-slate-900 dark:bg-white"></span>
+        <span><b>Line:</b> Wh allowed</span>
+      </span>
+      <span class="legend-item">
+        <span class="relative flex h-3.5 w-4 items-center justify-center">
+          <span class="absolute h-0.5 w-4 bg-amber-500"></span>
+          <span class="relative size-2.5 rounded-full bg-emerald-500"></span>
+        </span>
+        <span><b>Dot:</b> peak current, 98th percentile (scale on right axis)</span>
+      </span>
+    </div>
+    <svg id="{{ car_id }}allLapsChart" class="h-56 w-full text-muted outline-none focus-visible:ring-2 focus-visible:ring-(--car) rounded-lg" tabindex="0" role="img" aria-label="Energy used and peak current per lap. Use the arrow keys to change the selected lap"></svg>
+
+    <div class="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 xl:grid-cols-6">
+      {{ tile(car_id ~ "sumLaps", "Laps complete", note_id=car_id ~ "sumLapsNote") }}
+      {{ tile(car_id ~ "sumFastest", "Fastest lap", note_id=car_id ~ "sumFastestNote") }}
+      {{ tile(car_id ~ "sumEfficient", "Most efficient lap", "Wh", note_id=car_id ~ "sumEfficientNote") }}
+      {{ tile(car_id ~ "sumAvgTime", "Average lap", note="complete laps") }}
+      {{ tile(car_id ~ "sumAvgWh", "Average energy", "Wh", note_id=car_id ~ "sumAvgWhNote") }}
+      {{ tile(car_id ~ "sumTotalWh", "Energy this race", "Wh", note_id=car_id ~ "sumTotalWhNote") }}
+    </div>
+  </section>
+
+  <!-- The selected lap -->
+  <section class="card">
+    <h3 class="card-title">
+      <span class="flex items-center gap-2">Lap <span id="{{ car_id }}selLap" class="num text-base text-slate-900 dark:text-white">—</span>
+        <span id="{{ car_id }}selStatus" class="pill pill-gray normal-case tracking-normal" hidden></span>
+      </span>
+      <span class="flex gap-1">
+        <button type="button" class="btn px-2 py-0.5 text-xs normal-case" data-car="{{ car_id }}" data-lap-step="-1" aria-label="Previous lap">← Prev</button>
+        <button type="button" class="btn px-2 py-0.5 text-xs normal-case" data-car="{{ car_id }}" data-lap-step="1" aria-label="Next lap">Next →</button>
+      </span>
+    </h3>
+
+    <div class="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 xl:grid-cols-6">
+      {{ tile(car_id ~ "selTime", "Lap time", note_id=car_id ~ "selTimeNote") }}
+      {{ tile(car_id ~ "selWh", "Energy", "Wh", note_id=car_id ~ "selWhNote") }}
+      {{ tile(car_id ~ "selSpeed", "Average speed", "mph", note_id=car_id ~ "selSpeedNote") }}
+      {{ tile(car_id ~ "selWhMile", "Energy per mile", "Wh/mi", note_id=car_id ~ "selWhMileNote") }}
+      {{ tile(car_id ~ "selPeak", "Peak current", "A", note_id=car_id ~ "selPeakNote") }}
+      {{ tile(car_id ~ "selPower", "Average power", "W", note_id=car_id ~ "selPowerNote") }}
+    </div>
+
+    <div class="mt-4 grid gap-4 lg:grid-cols-5">
+      <!-- Track map of the lap colored by current -->
+      <div class="lg:col-span-2 lg:flex lg:flex-col">
+        <div class="relative aspect-4/3 lg:flex-1">
+          <canvas id="{{ car_id }}lapMap" class="absolute inset-0 size-full rounded-xl bg-slate-100 dark:bg-slate-950/60"></canvas>
+          <div id="{{ car_id }}lapMapTip" class="map-tip" hidden></div>
+        </div>
+        <div class="mt-2 flex items-start gap-2 text-xs text-muted">
+          <span><span data-config="mapCurrentMin">−25</span> A</span>
+          <div class="relative mt-1 mb-4 flex-1">
+            <div class="current-legend h-2 rounded-full bg-slate-200 dark:bg-slate-800"></div>
+            <span class="current-legend-zero absolute top-2.5 -translate-x-1/2">0</span>
+          </div>
+          <span><span data-config="mapCurrentMax">40</span>+ A</span>
+        </div>
+        <p class="text-xs text-muted">The white dot is where the lap starts. Hover the map or the charts to see a point in both.</p>
+      </div>
+
+      <!-- Speed, current, and pedals over the lap -->
+      <div class="min-w-0 lg:col-span-3 lg:flex lg:flex-col">
+        <div class="legend">
+          <span class="legend-item"><span class="h-0.5 w-4 bg-(--car)"></span><span><b>Speed</b> (mph, left axis)</span></span>
+          <span class="legend-item"><span class="h-0.5 w-4 bg-yellow-600"></span><span><b>Current</b> (A, right axis)</span></span>
+          <label class="legend-item cursor-pointer">
+            <input type="checkbox" class="size-3.5 accent-(--car)" data-compare="{{ car_id }}">
+            <span class="h-0 w-4 border-t-2 border-dashed border-slate-400"></span><span>Speed on the most efficient lap</span>
+          </label>
+        </div>
+        <div class="relative h-60 lg:h-auto lg:min-h-60 lg:flex-1">
+          <svg id="{{ car_id }}traceChart" class="absolute inset-0 size-full touch-pan-y text-muted" role="img" aria-label="Speed and current over the lap"></svg>
+          <div id="{{ car_id }}traceTip" class="map-tip" hidden></div>
+        </div>
+        <div class="legend mt-3">
+          <span class="legend-item"><span class="h-3 w-4 rounded-sm bg-emerald-500/40 ring-1 ring-emerald-500"></span><span><b>Throttle</b> %</span></span>
+          <span class="legend-item"><span class="h-3 w-4 rounded-sm bg-red-500/40 ring-1 ring-red-500"></span><span><b>Brake</b> %</span></span>
+        </div>
+        <svg id="{{ car_id }}pedalChart" class="h-24 w-full touch-pan-y text-muted" role="img" aria-label="Throttle and brake over the lap"></svg>
+      </div>
+    </div>
+
+    <!-- Driving style -->
+    <div class="mt-4 grid grid-cols-2 gap-3 border-t border-slate-200 pt-3 sm:grid-cols-4 xl:grid-cols-8 dark:border-slate-800">
+      {{ stat(car_id ~ "selFull", "Full throttle", "% of lap") }}
+      {{ stat(car_id ~ "selCoast", "Coasting", "% of lap") }}
+      {{ stat(car_id ~ "selBraking", "Braking", "% of lap") }}
+      {{ stat(car_id ~ "selBrakePower", "Braking under power", "s") }}
+      {{ stat(car_id ~ "selAvgThrottle", "Average throttle", "%") }}
+      {{ stat(car_id ~ "selRegen", "Regen", "Wh") }}
+      {{ stat(car_id ~ "selMinVoltage", "Lowest voltage", "V") }}
+      {{ stat(car_id ~ "selData", "Data received", "%") }}
+    </div>
+  </section>
+
+  <!-- Every lap's numbers -->
+  <section class="card">
+    <h3 class="card-title">Lap by lap
+      <span class="text-xs font-normal tracking-normal normal-case">Click a row to see that lap</span>
+    </h3>
+    <div class="overflow-x-auto">
+      <table class="data-table num">
+        <thead>
+          <tr>
+            <th>Lap</th>
+            <th>Time</th>
+            <th title="Energy used">Wh</th>
+            <th title="Energy the budget allowed for the lap, from the energy left when it started">Allowed</th>
+            <th>Wh/mi</th>
+            <th title="Energy compared to the clean lap fit at the lap's speed (under 100% is better than the fit)">vs fit</th>
+            <th>Avg mph</th>
+            <th>Max mph</th>
+            <th title="98th percentile of current">Peak A</th>
+            <th>Avg W</th>
+            <th>Regen Wh</th>
+            <th>Full thr.</th>
+            <th>Coast</th>
+            <th>Brake</th>
+            <th title="Seconds with the brake on while drawing current">Brake + power</th>
+            <th>Min V</th>
+            <th title="Packets in the database compared to how many the car sends">Data</th>
+          </tr>
+        </thead>
+        <tbody id="{{ car_id }}lapTable"></tbody>
+      </table>
+    </div>
+    <p class="mt-3 text-xs text-muted">
+      Full throttle is <span data-config="fullThrottle">95</span>% or more. Coasting is under <span data-config="coastPedal">5</span>% throttle with the brake off,
+      braking is over <span data-config="brakeOn">5</span>% brake, and braking under power is braking while drawing over <span data-config="currentOn">5</span> A.
+      Peak current over <span data-config="peakCurrentOk">30</span> A is amber and over <span data-config="peakCurrentHigh">40</span> A is red.
+      Data is how many of the car's <span data-config="packetRate">5</span> packets a second are in the database, so laps with little data have less reliable numbers.
+      <b class="text-good">Green</b> marks the fastest and most efficient complete laps.
+    </p>
+  </section>
+</section>
+{% endmacro %}
+
+{% block content %}
+  {% for car_id, car in cars.items() %}
+  {% if not loop.first %}<hr class="my-2 border-slate-200 dark:border-slate-800">{% endif %}
+  {{ lap_section(car_id, car.name, car.accent) }}
+  {% endfor %}
+{% endblock %}

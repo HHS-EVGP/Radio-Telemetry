@@ -1,17 +1,5 @@
-//// Race clock ////
-// Race time comes from the timing server-sent events and is advanced locally between them
-const race = { status: "Not Started", seconds: null, startedAt: null, receivedAt: 0 };
-
-function raceActive() {
-  return race.status === "Running" || race.status === "Paused";
-}
-
-function raceSecondsNow() {
-  if (race.seconds == null) return null;
-  if (race.status !== "Running") return race.seconds; // If we're paused
-  return race.seconds + (performance.now() - race.receivedAt) / 1000;
-}
-
+//// Late packets ////
+// The race clock (race, raceActive, raceSecondsNow) is in page.js
 // The car sends its newest packet first and fills in the ones it couldn't deliver afterwards.
 // Only the car's timestamps are compared, so the car and base station clocks don't need to agree.
 // The newest packet is live, and a late packet is placed by how far it is behind the newest one
