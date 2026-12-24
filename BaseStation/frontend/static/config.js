@@ -36,7 +36,6 @@ const OFFLINE_SECONDS = 30;
 const STREAM_TIMEOUT_SECONDS = 5; // Seconds without any event from the server before reconnecting
 const TRACK_POINTS = 3000; // GPS points kept for the map outline
 const TRAIL_POINTS = 150; // GPS points shown on the live map when no race is running
-const CHART_LAPS = 15; // Laps shown in the lap energy chart
 const LAP_LENGTH_LAPS = 5; // Recent complete laps used to measure the lap length for the target lap time
 
 // localStorage keys. They're two separate keys because the race metrics only last one race, and the auto lap settings carry over

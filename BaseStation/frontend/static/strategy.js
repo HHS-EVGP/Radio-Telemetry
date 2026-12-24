@@ -55,7 +55,6 @@ function newCarState() {
     lapCount: null,
     track: [], // [x, y, timestamp] GPS points for the map outline, in time order
     trail: [], // [x, y, current, speed, timestamp] most recent GPS points, in time order
-    mapMode: "live",
     mapHover: null, // The map point under the pointer, shown in the map tooltip
     mapView: null, // How the map fits GPS meters to canvas pixels, from drawMap
     mapDrag: null, // The auto lap line drag in progress
@@ -102,7 +101,7 @@ function resetMetrics(startedAt) {
   for (const carId of carIds) {
     const car = carState(carId);
     // Reset the saved parts of the car state to their starting values from newCarState.
-    // The live parts (latest packet, GPS trail, map mode) are kept
+    // The live parts (latest packet, GPS trail) are kept
     const fresh = newCarState();
     Object.assign(car, Object.fromEntries(SAVED_TEMPLATE.map((key) => [key, fresh[key]])));
     car.batt.lowCount = 0;
@@ -115,7 +114,6 @@ function resetMetrics(startedAt) {
       Object.assign(car.batt, savedCar.batt);
     }
     drawMap(carId);
-    drawLapChart(carId);
   }
 
   if (claimAutoLapLines()) {
@@ -171,12 +169,6 @@ function lastLapRates(car) {
   return { power, speed, efficiency };
 }
 
-function percentile(values, fraction) {
-  if (!values.length) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.min(sorted.length - 1, Math.floor(fraction * sorted.length))];
-}
-
 // The car sends its latest battery estimate in every packet, and it changes when the car
 // finishes a new 30 second window. Two low estimates in a row trigger the warning
 function updateBattery(batt, data) {
@@ -206,8 +198,6 @@ function startLap(car, t, complete) {
     startT: t,
     startWh: start.wh,
     startDistance: start.distance,
-    powerAllowed: allowedPower(start.wh, t),
-    currents: [],
     points: [],
     complete,
   };
@@ -224,30 +214,15 @@ function finishLap(car, t) {
     startT: lap.startT,
     startWh: lap.startWh,
     startDistance: lap.startDistance,
-    powerAllowed: lap.powerAllowed,
     seconds,
     wh,
     miles,
-    whAllowed: lap.powerAllowed != null ? lap.powerAllowed * seconds / 3600 : null,
-    peakCurrent: percentile(lap.currents, 0.98),
     complete: lap.complete && wh != null,
     points: lap.points,
   });
 
-  // Only the last and most efficient laps keep their map points
-  const best = bestLap(car);
-  car.laps.forEach((rec, index) => {
-    if (rec !== best && index !== car.laps.length - 1) rec.points = null;
-  });
-}
-
-// This finds the most efficient lap from what the client can remember
-function bestLap(car) {
-  let best = null;
-  for (const lap of car.laps) {
-    if (lap.complete && (best == null || lap.wh < best.wh)) best = lap;
-  }
-  return best;
+  // Only the last lap keeps its map points, in case a lap- joins it back onto the current one
+  car.laps.slice(0, -1).forEach((rec) => { rec.points = null; });
 }
 
 // True if race time t is during a completed lap
@@ -301,8 +276,6 @@ function updateLaps(carId, laps, lastLapAt) {
       startT: undone.startT,
       startWh: undone.startWh,
       startDistance: undone.startDistance,
-      powerAllowed: undone.powerAllowed,
-      currents: car.lap.currents,
       points: (undone.points ?? []).concat(car.lap.points),
       complete: undone.complete && car.lap.complete,
     };
@@ -312,7 +285,6 @@ function updateLaps(carId, laps, lastLapAt) {
   }
 
   car.lapCount = laps;
-  drawLapChart(carId);
   drawMap(carId);
   renderMetrics(carId);
   saveMetrics();
@@ -487,9 +459,8 @@ function updateMetrics(carId, data, late = false) {
     if (car.trail.length > TRAIL_POINTS) car.trail.shift();
   }
 
-  if (running && car.lap && t >= car.lap.startT) {
-    if (Number.isFinite(current)) car.lap.currents.push(current);
-    if (hasPosition) insertByTime(car.lap.points, point, (entry) => entry[4]);
+  if (running && hasPosition && car.lap && t >= car.lap.startT) {
+    insertByTime(car.lap.points, point, (entry) => entry[4]);
   } else if (running && hasPosition) {
     // A late packet from before the current lap started fills in the map of the lap it
     // was recorded in (if that lap still has its map points)

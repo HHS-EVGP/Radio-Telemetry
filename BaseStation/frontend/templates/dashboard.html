@@ -48,8 +48,8 @@
 </section>
 {% endmacro %}
 
-{# All the details for one car: pace and energy, driver inputs, lap energy chart, track map,
-   temperatures, and orientation. Every element id starts with `car_id` (for example "blue_445speed")
+{# All the details for one car: pace and energy, track map, driver inputs, temperatures,
+   and orientation. Every element id starts with `car_id` (for example "blue_445speed")
    so the scripts can tell the cars apart. Called once per car from the loop in <main> #}
 {% macro car_panel(car_id, name, accent) %}
 <div class="{{ accent }} flex min-w-0 flex-col gap-4">
@@ -129,53 +129,13 @@
     </div>
   </section>
 
-  <!-- Per lap energy -->
-  <section class="card">
-    <h3 class="card-title">Lap energy</h3>
-    <!-- Key: each swatch is drawn like the chart part it describes -->
-    <div class="legend">
-      <span class="legend-item">
-        <span class="flex items-end gap-0.5">
-          <span class="h-3.5 w-1.5 rounded-sm bg-emerald-500"></span>
-          <span class="h-3.5 w-1.5 rounded-sm bg-red-500"></span>
-          <span class="h-3.5 w-1.5 rounded-sm bg-slate-400 dark:bg-slate-600"></span>
-        </span>
-        <span><b>Bar:</b> Wh used (gray means a partial lap)</span>
-      </span>
-      <span class="legend-item">
-        <span class="h-0.5 w-4 bg-slate-900 dark:bg-white"></span>
-        <span><b>Line:</b> Wh allowed</span>
-      </span>
-      <span class="legend-item">
-        <span class="relative flex h-3.5 w-4 items-center justify-center">
-          <span class="absolute h-0.5 w-4 bg-amber-500"></span>
-          <span class="relative size-2.5 rounded-full bg-emerald-500"></span>
-        </span>
-        <span><b>Dot:</b> peak current (scale on right axis)</span>
-      </span>
-    </div>
-    <svg id="{{ car_id }}lapChart" viewBox="0 0 320 150" class="w-full text-muted" role="img" aria-label="Energy used per lap"></svg>
-    <div class="mt-2 grid grid-cols-2 gap-3 text-sm">
-      <p><span class="stat-label block">Last lap</span><span id="{{ car_id }}lastLapEnergy" class="num">—</span></p>
-      <p><span class="stat-label block">Most efficient lap</span><span id="{{ car_id }}bestLapEnergy" class="num">—</span></p>
-    </div>
-  </section>
-
   <!-- Track map colored by current -->
   <section class="card">
-    <h3 class="card-title">Track
-      <span class="segmented" role="group" aria-label="Map lap">
-        <button type="button" data-car="{{ car_id }}" data-map-mode="live" aria-pressed="true">Live</button>
-        <button type="button" data-car="{{ car_id }}" data-map-mode="last" aria-pressed="false">Last lap</button>
-        <button type="button" data-car="{{ car_id }}" data-map-mode="best" aria-pressed="false">Best lap</button>
-      </span>
-    </h3>
+    <h3 class="card-title">Track</h3>
     <div class="relative">
       <canvas id="{{ car_id }}map" class="aspect-4/3 w-full rounded-xl bg-slate-100 dark:bg-slate-950/60"></canvas>
       <!-- Current and speed at the point under the pointer, placed by visuals.js -->
       <div id="{{ car_id }}mapTip" class="map-tip" hidden></div>
-      <!-- Number, time, and energy of the lap shown in the Last lap and Best lap views, filled in by visuals.js -->
-      <div id="{{ car_id }}mapLap" class="map-badge" hidden></div>
       <!-- Automatic lapping, only for authenticated clients. The line is drawn and dragged by visuals.js -->
       <div class="raceControls map-controls" style="display: none;">
         <label class="flex cursor-pointer items-center gap-2 font-medium" title="Drag the line across the track. Drag its ends to resize it.">

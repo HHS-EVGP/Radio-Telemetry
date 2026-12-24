@@ -459,6 +459,8 @@ function lapBarClass(lap) {
   return overBudget ? "fill-red-500" : "fill-emerald-500";
 }
 
+const PEAK_CURRENT_CLASSES = { green: "fill-emerald-500", amber: "fill-amber-500", red: "fill-red-500" };
+
 // Energy used and allowed and peak current for every lap. The selected lap is shaded, and each
 // lap's column is a click target
 function drawAllLapsChart(carId) {

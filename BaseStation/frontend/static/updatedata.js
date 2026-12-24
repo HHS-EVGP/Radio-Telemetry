@@ -94,10 +94,7 @@ function updateAutoLapControls(authed) {
 pageHooks.telemetry = (data) => updateDashboard(data, data.id);
 pageHooks.timing = updateCarTiming;
 pageHooks.auth = updateAutoLapControls;
-pageHooks.theme = () => {
-  drawAllMaps();
-  Object.keys(cars).forEach(drawLapChart);
-};
+pageHooks.theme = drawAllMaps;
 
 document.addEventListener("DOMContentLoaded", () => {
   // Every car on the page gets its state, so the maps and charts can draw before data arrives
@@ -105,12 +102,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   buildSpeedTicks();
   buildCurrentLegends();
-  Object.keys(cars).forEach(drawLapChart);
   drawAllMaps();
-
-  document.querySelectorAll("[data-map-mode]").forEach((button) => {
-    button.addEventListener("click", () => setMapMode(button.dataset.car, button.dataset.mapMode));
-  });
 
   document.querySelectorAll("[data-auto-lap]").forEach((toggle) => {
     toggle.addEventListener("change", () => {

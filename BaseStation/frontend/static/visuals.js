@@ -86,101 +86,6 @@ function updateGauges(carId, data) {
 }
 
 
-//// Lap energy chart ////
-// Lap summary like "#4 · 9.8 Wh · 1:52"
-function formatLapSummary(lap) {
-  if (!lap) return "—";
-  const energy = lap.wh != null ? lap.wh.toFixed(1) + " Wh" : "—";
-  return `#${lap.number} · ${energy} · ${formatClock(lap.seconds)}`;
-}
-
-// Tooltip for a lap's bar
-function lapTitle(lap) {
-  const used = lap.wh?.toFixed(1) ?? "—";
-  const allowed = lap.whAllowed?.toFixed(1) ?? "—";
-  const peak = lap.peakCurrent?.toFixed(0) ?? "—";
-  const partial = lap.complete ? "" : " (partial)";
-  return `Lap ${lap.number}: ${used} Wh used, ${allowed} Wh allowed, ${formatClock(lap.seconds)}, peak ${peak} A${partial}`;
-}
-
-function lapBarClass(lap) {
-  if (!lap.complete) return "fill-slate-400 dark:fill-slate-600";
-  const overBudget = lap.wh != null && lap.whAllowed != null && lap.wh > lap.whAllowed;
-  return overBudget ? "fill-red-500" : "fill-emerald-500";
-}
-
-const PEAK_CURRENT_CLASSES = { green: "fill-emerald-500", amber: "fill-amber-500", red: "fill-red-500" };
-
-function drawLapChart(carId) {
-  const svg = document.getElementById(carId + "lapChart");
-  if (!svg) return;
-  const car = carState(carId);
-  const laps = car.laps.slice(-CHART_LAPS);
-
-  setText(carId + "lastLapEnergy", formatLapSummary(car.laps.at(-1)));
-  setText(carId + "bestLapEnergy", formatLapSummary(bestLap(car)));
-
-  if (!laps.length) {
-    svg.innerHTML = `<text x="160" y="75" text-anchor="middle" fill="currentColor" font-size="11">Lap energy appears after the first lap</text>`;
-    return;
-  }
-
-  // Size of the svg viewBox, and the margins around the plot for the axis labels
-  const width = 320;
-  const height = 150;
-  const left = 30;
-  const right = 30;
-  const top = 8;
-  const bottom = 20;
-  const plotW = width - left - right;
-  const plotH = height - top - bottom;
-  const maxWh = Math.max(1, ...laps.map((lap) => Math.max(lap.wh ?? 0, lap.whAllowed ?? 0))) * 1.15;
-  const maxA = Math.max(50, ...laps.map((lap) => lap.peakCurrent ?? 0));
-  const slot = plotW / Math.max(laps.length, 6);
-  const barW = slot * 0.6;
-  const yWh = (wh) => top + plotH - wh / maxWh * plotH;
-  const yA = (amps) => top + plotH - amps / maxA * plotH;
-
-  let out = "";
-  for (const fraction of [0, 0.5, 1]) {
-    const y = top + plotH - fraction * plotH;
-    out += `<line x1="${left}" x2="${width - right}" y1="${y}" y2="${y}" stroke="var(--chart-grid)" />`;
-    out += `<text x="${left - 4}" y="${y}" text-anchor="end" dominant-baseline="middle" fill="currentColor" font-size="9">${Math.round(maxWh * fraction)}</text>`;
-    out += `<text x="${width - right + 4}" y="${y}" dominant-baseline="middle" fill="currentColor" font-size="9">${Math.round(maxA * fraction)}</text>`;
-  }
-  out += `<text x="2" y="${top + plotH / 2}" fill="currentColor" font-size="9" transform="rotate(-90 6 ${top + plotH / 2})" text-anchor="middle">Wh</text>`;
-  out += `<text x="${width - 4}" y="${top + plotH / 2}" fill="currentColor" font-size="9" text-anchor="middle">A</text>`;
-
-  const peaks = [];
-  laps.forEach((lap, index) => {
-    const cx = left + slot * (index + 0.5);
-
-    out += `<g><title>${lapTitle(lap)}</title>`;
-    if (lap.wh != null) {
-      const y = yWh(Math.max(0, lap.wh));
-      out += `<rect x="${cx - barW / 2}" y="${y}" width="${barW}" height="${top + plotH - y}" rx="2" class="${lapBarClass(lap)}" />`;
-    }
-    if (lap.whAllowed != null) {
-      const y = yWh(lap.whAllowed);
-      out += `<line x1="${cx - slot * 0.42}" x2="${cx + slot * 0.42}" y1="${y}" y2="${y}" stroke-width="2" class="stroke-slate-900 dark:stroke-white" />`;
-    }
-    out += `</g>`;
-    out += `<text x="${cx}" y="${height - 6}" text-anchor="middle" fill="currentColor" font-size="9">${lap.number}</text>`;
-    if (lap.peakCurrent != null) peaks.push([cx, yA(lap.peakCurrent), lap.peakCurrent]);
-  });
-
-  if (peaks.length > 1) {
-    out += `<polyline points="${peaks.map(([x, y]) => `${x},${y}`).join(" ")}" fill="none" stroke-width="1.5" class="stroke-amber-500" />`;
-  }
-  for (const [x, y, amps] of peaks) {
-    const fill = PEAK_CURRENT_CLASSES[levelTone(amps, PEAK_CURRENT_OK, PEAK_CURRENT_HIGH)];
-    out += `<circle cx="${x}" cy="${y}" r="3.5" stroke-width="1.5" class="${fill} stroke-white dark:stroke-slate-900" />`;
-  }
-
-  svg.innerHTML = out;
-}
-
-
 //// Track map ////
 function currentColor(amps) {
   if (amps < 0) {
@@ -208,28 +113,9 @@ function buildCurrentLegends() {
   });
 }
 
-// The completed lap the map is showing, or null in the live view
-function mapLap(car) {
-  if (car.mapMode === "last") return car.laps.at(-1) ?? null;
-  if (car.mapMode === "best") return bestLap(car);
-  return null;
-}
-
+// The lap in progress during a race, otherwise the recent trail
 function mapPoints(car) {
-  if (car.mapMode !== "live") return mapLap(car)?.points ?? [];
   return raceActive() && car.lap?.points.length ? car.lap.points : car.trail;
-}
-
-// Lap number, time, and energy in the corner of the map, for the Last lap and Best lap views
-function updateMapLapBadge(carId) {
-  const badge = document.getElementById(carId + "mapLap");
-  if (!badge) return;
-  const lap = mapLap(carState(carId));
-  badge.hidden = lap == null;
-  if (!lap) return;
-  const energy = lap.wh != null ? lap.wh.toFixed(1) : "—";
-  const partial = lap.complete ? "" : ` <span class="text-muted">(partial)</span>`;
-  badge.innerHTML = `<b>Lap ${lap.number}</b> · ${formatLapTime(lap.seconds)} · ${energy}<span class="unit">Wh</span>${partial}`;
 }
 
 // Fit the points in the canvas with the same scale on both axes.
@@ -283,7 +169,6 @@ function drawMap(carId) {
   const ctx = canvas.getContext("2d");
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
   ctx.clearRect(0, 0, width, height);
-  updateMapLapBadge(carId);
 
   const points = mapPoints(car);
   const all = car.track.concat(points);
@@ -291,8 +176,7 @@ function drawMap(carId) {
     ctx.fillStyle = cssVar("--chart-text");
     ctx.font = "13px system-ui, sans-serif";
     ctx.textAlign = "center";
-    const message = car.mapMode === "live" ? "Waiting for a GPS fix" : "No lap recorded yet";
-    ctx.fillText(message, width / 2, height / 2);
+    ctx.fillText("Waiting for a GPS fix", width / 2, height / 2);
     drawMapHover(carId, ctx, points);
     return;
   }
@@ -344,24 +228,22 @@ function drawMap(carId) {
     drawAutoLapLine(ctx, ends);
   }
 
-  if (car.mapMode === "live") {
-    // Show where both cars are, with this car on top
-    const carIds = Object.keys(cars).filter((id) => id !== carId).concat(carId);
-    for (const id of carIds) {
-      const position = carState(id).trail.at(-1);
-      if (!position) continue;
-      const [cx, cy] = toCanvas(position[0], position[1]);
-      const isThisCar = id === carId;
-      // Each car's map sits inside its accent class, which sets --car
-      const carMap = document.getElementById(id + "map") ?? canvas;
-      ctx.fillStyle = getComputedStyle(carMap).getPropertyValue("--car");
-      ctx.strokeStyle = isThisCar ? "white" : cssVar("--chart-grid");
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.arc(cx, cy, isThisCar ? 7 : 5, 0, 2 * Math.PI);
-      ctx.fill();
-      ctx.stroke();
-    }
+  // Show where both cars are, with this car on top
+  const carIds = Object.keys(cars).filter((id) => id !== carId).concat(carId);
+  for (const id of carIds) {
+    const position = carState(id).trail.at(-1);
+    if (!position) continue;
+    const [cx, cy] = toCanvas(position[0], position[1]);
+    const isThisCar = id === carId;
+    // Each car's map sits inside its accent class, which sets --car
+    const carMap = document.getElementById(id + "map") ?? canvas;
+    ctx.fillStyle = getComputedStyle(carMap).getPropertyValue("--car");
+    ctx.strokeStyle = isThisCar ? "white" : cssVar("--chart-grid");
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, isThisCar ? 7 : 5, 0, 2 * Math.PI);
+    ctx.fill();
+    ctx.stroke();
   }
 
   drawMapHover(carId, ctx, points);
@@ -400,16 +282,6 @@ function drawMapHover(carId, ctx, points) {
 
 function drawAllMaps() {
   Object.keys(cars).forEach(drawMap);
-}
-
-function setMapMode(carId, mode) {
-  const car = carState(carId);
-  car.mapMode = mode;
-  car.mapHover = null;
-  document.querySelectorAll(`[data-car="${carId}"][data-map-mode]`).forEach((button) => {
-    button.setAttribute("aria-pressed", String(button.dataset.mapMode === mode));
-  });
-  drawMap(carId);
 }
 
 
