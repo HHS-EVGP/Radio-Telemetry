@@ -18,7 +18,7 @@
   </script>
 
   <link href="{{ url_for('static', filename='style.css') }}" rel="stylesheet">
-  <!-- Settings shared with the Python code (BaseStation/common.py, and the battery warning in webserver.py) -->
+  <!-- Settings shared with the Python code (BaseStation/common.py, and the battery warning in telemetry.py) -->
   <script>
     const LATE_PACKET_MAX = {{ late_packet_max | tojson }};
     const LATE_PACKET_RESYNC = {{ late_packet_resync | tojson }};

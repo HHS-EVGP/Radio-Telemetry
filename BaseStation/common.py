@@ -1,6 +1,6 @@
 import os
 
-# Settings shared by station.py, dummydata.py, and webserver.py
+# Settings shared by station.py, dummydata.py, and the webserver (frontend/*.py)
 # (webserver.py also passes CARS and the LATE_PACKET_* settings to the dashboard)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))

@@ -9,7 +9,7 @@ const ON_PACE_MPH = 0.5; // Speed difference from the target that still counts a
 const FAR_OVER_PACE_MPH = 2; // Going this much faster than the target turns the pace advice red
 const OVER_BUDGET_PERCENT = 105; // Percent of the energy budget or allowed power that shows red (over 100 is amber)
 
-// The battery warning (VOC_WARNING, R_WARNING) is decided by the server (webserver.py), and base.html defines them for the page text
+// The battery warning (VOC_WARNING, R_WARNING) is decided by the server (telemetry.py), and base.html defines them for the page text
 
 // Display ranges
 const SPEED_MAX = 35; // mph, end of the speedometer
@@ -30,7 +30,7 @@ const CURRENT_ON = 5; // A drawn while braking that counts as "braking under pow
 const STALE_SECONDS = 3; // Seconds without a packet before a car shows as stale
 const OFFLINE_SECONDS = 30;
 const STREAM_TIMEOUT_SECONDS = 5; // Seconds without any event from the server before reconnecting
-const TRACK_POINTS = 3000; // GPS points kept for the map outline (the server keeps the same number, MAP_POINTS in webserver.py)
+const TRACK_POINTS = 3000; // GPS points kept for the map outline (the server keeps the same number, MAP_POINTS in telemetry.py)
 const TRAIL_POINTS = 150; // GPS points shown on the live map when no race is running
 
 // Lap analysis page (/laps)

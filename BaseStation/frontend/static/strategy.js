@@ -114,7 +114,7 @@ function lastLapRates(car) {
   return { power, speed, efficiency };
 }
 
-// The server counts the battery estimates (webserver.py). Two low estimates in a row trigger the warning
+// The server counts the battery estimates (telemetry.py). Two low estimates in a row trigger the warning
 function batteryStatus(batt) {
   if (batt.lowCount >= 2) return { text: "Collapse warning", short: "Battery low", tone: "red" };
   if (batt.lowCount === 1) return { text: "Watch", short: "Battery watch", tone: "amber" };
@@ -251,7 +251,7 @@ function updateMetrics(carId, data, late = false) {
     if (Number.isFinite(wh)) car.wh = wh;
   }
 
-  // Map points match the server's (add_map_point in webserver.py): missing current is 0 A,
+  // Map points match the server's (add_map_point in telemetry.py): missing current is 0 A,
   // and a point needs a GPS fix and a timestamp
   const x = toNum(data.gpsX);
   const y = toNum(data.gpsY);

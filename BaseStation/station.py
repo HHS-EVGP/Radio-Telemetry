@@ -23,7 +23,7 @@ DATA_FIELDS = [
 # The receiver's USB to UART bridge chip shows up with one of these in its port description
 RECEIVER_USB_CHIPS = ("CP210", "CH340")
 
-# Receiver status for the dashboard, read by webserver.py and sent with the timing events
+# Receiver status for the dashboard, read by the webserver and sent with the timing events
 # The key expires if station.py stops refreshing it, so the dashboard can tell it isn't running
 STATUS_TTL = 5  # Seconds the status lasts without a refresh
 STATUS_INTERVAL = 1  # Seconds between refreshes
@@ -173,7 +173,7 @@ def insert_data(table, data, con):
     columns = ["timestamp"] + DATA_FIELDS
     values = [data.get(column) for column in columns]
 
-    # laps is left null here; webserver.py fills it in from the lap timing
+    # laps is left null here; the webserver (database.py) fills it in from the lap timing
     cursor = con.execute(
         f"INSERT OR IGNORE INTO {table} ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})",
         values,
