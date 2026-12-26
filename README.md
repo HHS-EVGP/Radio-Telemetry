@@ -85,7 +85,7 @@ Add `--upload-port /dev/ttyUSB#` when more than one board is plugged in.
 To read serial output, [`tio`](https://github.com/tio/tio) is a simple and effective tool.
 
 ```
-tio /dev/ttyUSB#.
+tio /dev/ttyUSB#
 ```
 
 #### Using Arduino IDE
@@ -109,8 +109,7 @@ Create a Python virtual environment and install the following with pip:
 - `flask`
 - `flask-sse`
 - `redis`
-- `gevent`
-- `gunicorn`
+- `gunicorn[gevent]`
 
 Additionally, you need to install Redis with apt:
 
@@ -135,7 +134,7 @@ Next you need to set up the Python environment.
     cd Radio-Telemetry
     python -m venv pyenv
     source pyenv/bin/activate
-    pip install pyserial flask flask-sse redis gevent gunicorn
+    pip install pyserial flask flask-sse redis "gunicorn[gevent]"
 
 Create two config files in `BaseStation/` (both are gitignored):
 

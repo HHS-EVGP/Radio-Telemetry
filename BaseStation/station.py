@@ -155,6 +155,7 @@ def setup_table(table, con):
     for (day,) in days:
         create_day_view(table, day, con)
     con.commit()
+    day_views.update((table, day) for (day,) in days)
 
 
 def create_day_view(table, day, con):
@@ -164,7 +165,6 @@ def create_day_view(table, day, con):
         AS SELECT * FROM {table}
         WHERE DATE(timestamp, 'unixepoch') = '{day}'
     """)
-    day_views.add((table, day))
 
 
 def insert_data(table, data, con):
@@ -173,17 +173,19 @@ def insert_data(table, data, con):
     columns = ["timestamp"] + DATA_FIELDS
     values = [data.get(column) for column in columns]
 
-    # laps is left null here; the webserver (database.py) fills it in from the lap timing
-    cursor = con.execute(
-        f"INSERT OR IGNORE INTO {table} ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})",
-        values,
-    )
-
+    # Before the insert, since it raises an error if the timestamp isn't a real date
     day = datetime.fromtimestamp(data["timestamp"], timezone.utc).date().isoformat()
-    if (table, day) not in day_views:
-        create_day_view(table, day, con)
 
-    con.commit()
+    with con:  # Commits at the end, or rolls back on an error so the database isn't left locked
+        # laps is left null here; the webserver (database.py) fills it in from the lap timing
+        cursor = con.execute(
+            f"INSERT OR IGNORE INTO {table} ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})",
+            values,
+        )
+        if (table, day) not in day_views:
+            create_day_view(table, day, con)
+
+    day_views.add((table, day))
     return cursor.rowcount > 0
 
 

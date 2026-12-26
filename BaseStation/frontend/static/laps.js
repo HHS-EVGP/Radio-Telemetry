@@ -170,7 +170,7 @@ function lapSummary(lap, points) {
     coasting: percentOfLap(coastTime),
     braking: percentOfLap(brakeTime),
     brakePower: pedalTime > 0 ? brakePowerTime : null,
-    dataPercent: lap.seconds > 0 ? times.length / (lap.seconds * PACKET_RATE) * 100 : null,
+    dataPercent: lap.seconds > 0 ? Math.min(100, times.length / (lap.seconds * PACKET_RATE) * 100) : null,
   });
 }
 
@@ -419,7 +419,7 @@ function renderLapTable(carId) {
       cell(lap.braking != null ? lap.braking.toFixed(0) + "%" : "—") +
       cell(fixed(lap.brakePower, 1), lap.brakePower > 0 ? "text-warn" : "") +
       cell(fixed(lap.minVoltage, 1)) +
-      cell(lap.dataPercent != null ? Math.min(lap.dataPercent, 100).toFixed(0) + "%" : "—", lap.dataPercent < DATA_LOW_PERCENT ? "text-warn" : "") +
+      cell(lap.dataPercent != null ? lap.dataPercent.toFixed(0) + "%" : "—", lap.dataPercent < DATA_LOW_PERCENT ? "text-warn" : "") +
       `</tr>`;
   }).join("");
 }

@@ -57,7 +57,9 @@ void writeData()
   File dataFile = SD.open(logFileName, FILE_APPEND);
   if (!dataFile)
   {
-    fatalError("Error opening data file");
+    // Keep going without the log, stopping here would also stop the radio in the middle of a race
+    warning("Error opening data file");
+    return;
   }
 
   digitalWrite(dataLight, HIGH);

@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 # Hotspot settings (IFACE, SSID, and PASSWRD) come from the gitignored wifiConfig.sh
 if [ ! -f BaseStation/wifiConfig.sh ]; then
 	echo "Missing BaseStation/wifiConfig.sh"
-	echo "Please create it and set SSID, PASSWD, and IFACE"
+	echo "Please create it and set SSID, PASSWRD, and IFACE"
 	exit 1
 fi
 source BaseStation/wifiConfig.sh
@@ -31,7 +31,13 @@ source ./pyenv/bin/activate
 
 # Start the redis server if needed
 if [ "$(redis-cli ping)" != "PONG" ]; then
-	redis-server --daemonize yes
+	redis-server --daemonize yes --bind 127.0.0.1 -::1
+
+	# Wait for it to accept connections, since the webserver can't start without it
+	for _ in {1..50}; do
+		[ "$(redis-cli ping 2>/dev/null)" = "PONG" ] && break
+		sleep 0.1
+	done
 fi
 
 # Start the webserver in the background and station.py in the foreground

@@ -20,8 +20,9 @@ def segments_cross(p1, p2, q1, q2):
         # Which side of the line a-b point c is on: 1, -1, or 0 if it's on the line
         cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
         return (cross > 0) - (cross < 0)
-    # They cross when each segment's ends are on opposite sides of the other segment
-    return side(p1, p2, q1) * side(p1, p2, q2) < 0 and side(q1, q2, p1) * side(q1, q2, p2) < 0
+    # They cross when each segment's ends are on opposite sides of the other segment. A p point exactly on q
+    # counts as being on one side of it, so a path of p points that lands on q still crosses it exactly once
+    return side(p1, p2, q1) * side(p1, p2, q2) < 0 and (side(q1, q2, p1) < 0) != (side(q1, q2, p2) < 0)
 
 
 def check_auto_lap(car_id, point, settings):

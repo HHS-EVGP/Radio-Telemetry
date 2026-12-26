@@ -8,9 +8,11 @@
 # Each file only imports from the ones above it in this list
 
 import bisect
+import hmac
 import json
 import math
 import os
+import secrets
 import sqlite3
 import threading
 import time
@@ -39,6 +41,9 @@ app = Flask(__name__)
 app.config["REDIS_URL"] = REDIS_URL
 app.register_blueprint(sse, url_prefix="/stream")
 
+# Every request body is small (an access code or the auto lap settings), so refuse to load big ones
+app.config["MAX_CONTENT_LENGTH"] = 64 * 1024
+
 AUTH_CODE_PATH = os.path.join(BASE_DIR, "authCode.txt")
 
 TIMING_INTERVAL = 0.2  # Seconds between timing broadcasts
@@ -51,8 +56,16 @@ WORKER_ID = uuid.uuid4().hex.encode()
 
 ## Authentication setup ##
 # Race and lap controls require the access code in AUTH_CODE_PATH (gitignored).
-# Authenticated client IPs are kept in Redis so every gunicorn worker sees them
-AUTHED_USERS_KEY = "authed_users"
+# An authenticated browser gets a cookie with a random token, and the tokens are kept in Redis so every
+# gunicorn worker sees them. SameSite stops other websites from controlling the race through that browser
+AUTHED_TOKENS_KEY = "authed_tokens"
+AUTH_COOKIE = "evgp_auth"
+AUTH_COOKIE_AGE = 7 * 24 * 3600  # Seconds the browser keeps the cookie (restarting the server also ends it)
+
+# Limits guessing the access code, per client IP
+AUTH_ATTEMPTS_KEY = "auth_attempts:"  # Followed by the IP
+AUTH_ATTEMPTS_MAX = 10  # Attempts allowed in each AUTH_ATTEMPTS_WINDOW
+AUTH_ATTEMPTS_WINDOW = 60  # Seconds
 
 
 def load_auth_code():
@@ -77,11 +90,21 @@ AUTH_CODE = load_auth_code()
 SERVER_KEY = "server_id"
 server_id = str(os.getppid())
 if redis_client.set(SERVER_KEY, server_id, get=True) != server_id.encode():
-    redis_client.delete(AUTHED_USERS_KEY)
+    redis_client.delete(AUTHED_TOKENS_KEY)
 
 
 def is_authed():
-    return bool(redis_client.sismember(AUTHED_USERS_KEY, request.remote_addr))
+    token = request.cookies.get(AUTH_COOKIE)
+    return bool(token and redis_client.sismember(AUTHED_TOKENS_KEY, token))
+
+
+def too_many_attempts():
+    # Counts this attempt. The count expires AUTH_ATTEMPTS_WINDOW seconds after the first one
+    key = AUTH_ATTEMPTS_KEY + request.remote_addr
+    with redis_client.pipeline() as pipe:  # Runs both together, so the count can't be left without an expiry
+        pipe.set(key, 0, ex=AUTH_ATTEMPTS_WINDOW, nx=True)
+        pipe.incr(key)
+        return pipe.execute()[1] > AUTH_ATTEMPTS_MAX
 
 
 @app.route("/auth", methods=["GET", "POST"])
@@ -89,9 +112,17 @@ def auth():
     if request.method == "POST":
         if AUTH_CODE is None:
             return jsonify({"error": "No access code is set on the server", "authed": False}), 503
-        if request.get_data(as_text=True) != AUTH_CODE:
+        if too_many_attempts():
+            return jsonify({"error": "Too many attempts, wait a minute and try again", "authed": False}), 429
+        if not hmac.compare_digest(request.get_data(), AUTH_CODE.encode()):
             return jsonify({"error": "Incorrect access code", "authed": False}), 401
-        redis_client.sadd(AUTHED_USERS_KEY, request.remote_addr)
+
+        token = secrets.token_urlsafe(32)
+        redis_client.sadd(AUTHED_TOKENS_KEY, token)
+        redis_client.delete(AUTH_ATTEMPTS_KEY + request.remote_addr)
+        response = jsonify({"authed": True})
+        response.set_cookie(AUTH_COOKIE, token, max_age=AUTH_COOKIE_AGE, httponly=True, samesite="Strict")
+        return response
     return jsonify({"authed": is_authed()})
 
 
@@ -347,4 +378,4 @@ threading.Thread(target=timing_loop, daemon=True).start()
 
 # For local testing without gunicorn
 if __name__ == "__main__":
-    app.run(threaded=True, debug=True, host="0.0.0.0", port=5000)
+    app.run(threaded=True, debug=True, host="127.0.0.1", port=5000)
