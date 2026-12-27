@@ -16,9 +16,10 @@ TELEMETRY_FRESHNESS = 5  # Seconds a car's last timestamp is trusted for lap bou
 MAP_POINTS = 3000  # GPS points kept per car for auto lapping and for dashboards to fill in their maps
 
 # Battery collapse warning (gave 7-10 minutes warning in both 2026 races). The car estimates
-# restVoltage and resistance from the voltage sag under load every 30 seconds
+# restVoltage and resistance from the voltage sag under load, over a rolling window
 VOC_WARNING = 47.5  # Volts, estimated open circuit voltage
 R_WARNING = 0.14  # Ohms, estimated pack + wiring resistance
+LOW_COUNT_INTERVAL = 25  # Seconds between low estimates that count, so a brief dip isn't a warning
 
 # Each car's newest live packet, in Redis so a dashboard opened while a car is quiet shows
 # the same readings as the ones already open (/api/latest)
@@ -38,8 +39,9 @@ latest_packets = {}
 map_points = {car_id: [] for car_id in CARS}
 
 # Latest battery estimate per car (in this worker), from live packets. lowCount is how many
-# different estimates in a row were low. It isn't reset by races, only by a healthy estimate
-battery = {car_id: {"voc": None, "r": None, "lowCount": 0} for car_id in CARS}
+# estimates in a row were low, counted at most once per LOW_COUNT_INTERVAL. countedAt is the car
+# time of the last one counted. It isn't reset by races, only by a healthy estimate
+battery = {car_id: {"voc": None, "r": None, "lowCount": 0, "countedAt": None} for car_id in CARS}
 
 
 ## Newest packets ##
@@ -109,21 +111,25 @@ def load_latest_packet(car_id):
 
 
 ## Battery ##
-def update_battery(car_id, voc, r):
-    # The car sends its latest estimate in every packet, and it changes when the car finishes a
-    # new 30 second window. Each new low estimate counts up, a healthy one starts the count over
+def update_battery(car_id, voc, r, timestamp):
+    # The car sends its latest estimate in every packet, and it changes with almost every packet
+    # while driving. Low estimates count up over time, a healthy one starts the count over
     batt = battery[car_id]
     if voc == batt["voc"] and r == batt["r"]:
         return
-    low = voc < VOC_WARNING or r > R_WARNING
-    batt.update(voc=voc, r=r, lowCount=batt["lowCount"] + 1 if low else 0)
+    batt.update(voc=voc, r=r)
+    if voc >= VOC_WARNING and r <= R_WARNING:
+        batt.update(lowCount=0, countedAt=None)
+    elif batt["countedAt"] is None or abs(timestamp - batt["countedAt"]) >= LOW_COUNT_INTERVAL:
+        batt.update(lowCount=batt["lowCount"] + 1, countedAt=timestamp)
 
 
 def record_battery(data):
     voc = finite_number(data.get("restVoltage"))
     r = finite_number(data.get("resistance"))
-    if data["id"] in battery and voc is not None and r is not None:
-        update_battery(data["id"], voc, r)
+    timestamp = finite_number(data.get("timestamp"))
+    if data["id"] in battery and None not in (voc, r, timestamp):
+        update_battery(data["id"], voc, r, timestamp)
 
 
 ## Map points ##
@@ -178,9 +184,8 @@ def seed_from_database():
     try:
         for car_id in CARS:
             try:
-                # The last two different estimates are enough to tell the warning
-                for voc, r in reversed(battery_estimates(con, car_id)):
-                    update_battery(car_id, voc, r)
+                for voc, r, timestamp in battery_estimates(con, car_id):
+                    update_battery(car_id, voc, r, timestamp)
                 map_points[car_id] = gps_points(con, car_id, MAP_POINTS)
             except sqlite3.Error as e:
                 print(f"Error loading the battery estimates and map for {car_id}:", e)

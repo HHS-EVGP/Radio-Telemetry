@@ -25,9 +25,6 @@ def new_car():
         "ampHrs": 0.0,
         "wattHrs": 0.0,
         "motorTemp": 25.0,
-        "restVoltage": None,
-        "resistance": None,
-        "battTimer": 0.0,
     }
 
 
@@ -55,13 +52,6 @@ def step(car_id, car, dt):
     car["wattHrs"] += voltage * current * dt / 3600
     car["motorTemp"] += (current * 0.02 - (car["motorTemp"] - 25) * 0.002) * dt
 
-    # Like the car, the battery estimate only updates every 30 seconds
-    car["battTimer"] += dt
-    if car["battTimer"] >= 30:
-        car["battTimer"] = 0
-        car["restVoltage"] = rest_voltage
-        car["resistance"] = resistance
-
     # Compass heading of the direction the car is moving (counterclockwise around the oval)
     heading = math.degrees(math.atan2(-TRACK_WIDTH * math.sin(angle), TRACK_HEIGHT * math.cos(angle))) % 360
 
@@ -74,8 +64,8 @@ def step(car_id, car, dt):
         "speed": speed,
         "distance": car["distance"],
         "wattHrs": car["wattHrs"],
-        "restVoltage": car["restVoltage"],
-        "resistance": car["resistance"],
+        "restVoltage": rest_voltage,
+        "resistance": resistance,
         "fix": True,
         "gpsX": GPS_ORIGIN_X + TRACK_WIDTH * math.cos(angle),
         "gpsY": GPS_ORIGIN_Y + TRACK_HEIGHT * math.sin(angle),

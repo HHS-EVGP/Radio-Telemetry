@@ -40,9 +40,8 @@ void setup()
   initSD();
   initADCs();
 
-  // Load the saved energy totals and start the first battery estimate window
+  // Load the saved energy totals
   initEnergy();
-  resetBatteryWindow();
 
   // Throw away anything received during setup
   while (caSerial.available())

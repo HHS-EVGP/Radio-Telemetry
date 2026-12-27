@@ -50,7 +50,7 @@ function newCarState() {
     lapStartTs: null, // Car timestamp where the lap in progress started
     lastLap: null, // {seconds, wh, miles} of the last complete lap, from the database
     lapMiles: null, // Typical lap length in miles, from the last few complete laps
-    batt: { voc: null, r: null, lowCount: 0 }, // Latest estimate from the car, and how many in a row were low
+    batt: { voc: null, r: null, lowCount: 0 }, // Latest estimate from the car, and how many in a row were low (at most one per 25 s)
     mapHover: null, // The map point under the pointer, shown in the map tooltip
     mapView: null, // How the map fits GPS meters to canvas pixels, from drawMap
     mapDrag: null, // The auto lap line drag in progress
@@ -114,7 +114,7 @@ function lastLapRates(car) {
   return { power, speed, efficiency };
 }
 
-// The server counts the battery estimates (telemetry.py). Two low estimates in a row trigger the warning
+// The server counts the battery estimates (telemetry.py). Estimates staying low for 25 s trigger the warning
 function batteryStatus(batt) {
   if (batt.lowCount >= 2) return { text: "Collapse warning", short: "Battery low", tone: "red" };
   if (batt.lowCount === 1) return { text: "Watch", short: "Battery watch", tone: "amber" };

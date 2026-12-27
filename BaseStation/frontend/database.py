@@ -223,17 +223,11 @@ def read_lap_points(car_id, laps):
 
 ## Data for a worker that starts ##
 def battery_estimates(con, car_id):
-    # The car's last two different battery estimates, (restVoltage, resistance) newest first
-    rows = con.execute(f"SELECT restVoltage, resistance FROM {car_id} "
-                       "WHERE restVoltage IS NOT NULL AND resistance IS NOT NULL "
+    # The car's newest battery estimates, (restVoltage, resistance, timestamp) in time order
+    rows = con.execute(f"SELECT restVoltage, resistance, timestamp FROM {car_id} "
+                       "WHERE restVoltage IS NOT NULL AND resistance IS NOT NULL AND timestamp IS NOT NULL "
                        "ORDER BY timestamp DESC LIMIT ?", [BATTERY_SEED_ROWS]).fetchall()
-    estimates = []
-    for row in rows:
-        if not estimates or row != estimates[-1]:
-            estimates.append(row)
-        if len(estimates) == 2:
-            break
-    return estimates
+    return rows[::-1]
 
 
 def gps_points(con, car_id, limit):

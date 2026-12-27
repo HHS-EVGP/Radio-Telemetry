@@ -57,40 +57,31 @@ void updateEnergy()
   }
 }
 
+//// Battery health estimate (resting voltage and internal resistance) ////
+// Fit voltage = restVoltage - resistance * current over a rolling window of the newest samples
+const int battWindowSize = 300;     // Samples in the window. At 5 samples/s this is a 1 minute
+const int battMinSamples = 150;     // Needed before the first estimate
+const float battMinCurrentStd = 4;  // The regression enough change in current to get a good line
+const float battMinR2 = 0.6;        // How cleanly the line has to fit
+const float battMinVoltage = 5;     // Volts, at or below this the CA isn't reading the pack
+const float battStoppedSpeed = 3;   // mph, below which the car is counted as stopped
+const float battStoppedCurrent = 1; // Amps
 
-//// Battery health estimate ////
-// Fit voltage = restVoltage - resistance * current over windows of data
-// (from the 2025-26 race analysis, this showed the voltage collapse about 8 minutes early)
-const unsigned long battWindow = 30000; // ms of data per estimate
-const int battMinSamples = 40;
-const float battMinCurrentStd = 4; // Amps, needs enough change in current to see the sag
-const float battMinR2 = 0.6;       // How cleanly the line has to fit
-const float battMinVoltage = 5;    // Volts, at or below this the CA isn't reading the pack
-
-// Running sums of current (I) and voltage (V) over the window, so it doesn't need to store every sample
-unsigned long battWindowStart = 0;
+// Ring buffer of the window's samples
+float battCurrents[battWindowSize];
+float battVoltages[battWindowSize];
+int battNextSample = 0;
 int battSampleCount = 0;
-double battSumI = 0;
-double battSumV = 0;
-double battSumII = 0;
-double battSumVV = 0;
-double battSumIV = 0;
-
-void resetBatteryWindow()
-{
-  battSampleCount = 0;
-  battSumI = battSumV = battSumII = battSumVV = battSumIV = 0;
-  battWindowStart = millis();
-}
 
 void addBatterySample(float current, float voltage)
 {
-  battSampleCount++;
-  battSumI += current;
-  battSumV += voltage;
-  battSumII += current * current;
-  battSumVV += voltage * voltage;
-  battSumIV += current * voltage;
+  battCurrents[battNextSample] = current;
+  battVoltages[battNextSample] = voltage;
+  battNextSample = (battNextSample + 1) % battWindowSize;
+  if (battSampleCount < battWindowSize)
+  {
+    battSampleCount++;
+  }
 }
 
 // Linear regression of voltage against current over the window. The slope of the line is
@@ -101,14 +92,30 @@ void estimateBattery()
   if (battSampleCount < battMinSamples)
     return;
 
-  double meanI = battSumI / battSampleCount;
-  double meanV = battSumV / battSampleCount;
+  // Calculate mean voltage and current
+  double meanI = 0;
+  double meanV = 0;
+  for (int i = 0; i < battSampleCount; i++)
+  {
+    meanI += battCurrents[i];
+    meanV += battVoltages[i];
+  }
+  meanI /= battSampleCount;
+  meanV /= battSampleCount;
 
-  // Sums of squared differences from the means, rearranged so they can be found from
-  // the running sums: sii = Σ(I - meanI)², svv = Σ(V - meanV)², siv = Σ(I - meanI)(V - meanV)
-  double sii = battSumII - battSampleCount * meanI * meanI;
-  double svv = battSumVV - battSampleCount * meanV * meanV;
-  double siv = battSumIV - battSampleCount * meanI * meanV;
+  // Sums of squared differences from the means:
+  // sii = Σ(I - meanI)², svv = Σ(V - meanV)², siv = Σ(I - meanI)(V - meanV)
+  double sii = 0;
+  double svv = 0;
+  double siv = 0;
+  for (int i = 0; i < battSampleCount; i++)
+  {
+    double diffI = battCurrents[i] - meanI;
+    double diffV = battVoltages[i] - meanV;
+    sii += diffI * diffI;
+    svv += diffV * diffV;
+    siv += diffI * diffV;
+  }
 
   double currentStd = sqrt(sii / battSampleCount);
   if (currentStd < battMinCurrentStd || svv <= 0)
@@ -119,26 +126,26 @@ void estimateBattery()
   if (r2 < battMinR2)
     return;
 
-  // Least squares line: V = restVoltage + slope * I
+  // Least squares line: V = restVoltage - slope * I
   double slope = siv / sii;
   carData.restVoltage = meanV - slope * meanI;
   carData.resistance = -slope;
 }
 
-// Collect current and voltage, and update the estimate at the end of each window
+// Add the newest current and voltage to the window, and update the estimate
 // The last good estimate is kept until a new one passes the checks
 void updateBatteryEstimate()
 {
   float current = carData.current;
   float voltage = carData.voltage;
-  if (!isnan(current) && !isnan(voltage) && voltage > battMinVoltage)
-  {
-    addBatterySample(current, voltage);
-  }
-
-  if (millis() - battWindowStart < battWindow)
+  if (isnan(current) || isnan(voltage) || voltage <= battMinVoltage)
     return;
 
+  // Ignore data points where the car is stopped because the battery's
+  // acid diffusion recovery would be interpreted as increased resistance
+  if (carData.speed < battStoppedSpeed && current < battStoppedCurrent)
+    return;
+
+  addBatterySample(current, voltage);
   estimateBattery();
-  resetBatteryWindow();
 }
