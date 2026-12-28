@@ -20,7 +20,7 @@ LAP_POINT_FIELDS = {
     "throttle": 0, "brake": 0, "wattHrs": 3, "distance": 4,
 }
 
-# Energy and distance of each lap read from the database (in this worker):
+# Energy, distance, and average voltage of each lap read from the database (in this worker):
 # {(car_id, startTs, endTs, complete): energy}, read again when the lap's row count changes
 lap_energy_cache = {}
 LAP_ENERGY_CACHE_MAX = 1000
@@ -134,8 +134,8 @@ def total_change(values, max_drop):
 
 
 def lap_energy(con, car_id, lap):
-    # A lap's row count, and its energy and distance from the car's totals in the database:
-    # {"count", "startWh", "wh", "miles"}. Regen can lower the energy a little, but never 1 Wh between packets
+    # A lap's row count, its energy and distance from the car's totals in the database, and its average voltage:
+    # {"count", "startWh", "wh", "miles", "avgVoltage"}. Regen can lower the energy a little, but never 1 Wh between packets
     where, values = lap_range(lap)
     key = (car_id, lap["startTs"], lap["endTs"], lap["complete"])
     count = con.execute(f"SELECT COUNT(*) FROM {car_id} WHERE {where}", values).fetchone()[0]
@@ -143,13 +143,16 @@ def lap_energy(con, car_id, lap):
     if cached and cached["count"] == count:
         return cached
 
-    rows = con.execute(f"SELECT wattHrs, distance FROM {car_id} WHERE {where} ORDER BY timestamp", values).fetchall()
+    rows = con.execute(f"SELECT wattHrs, distance, voltage FROM {car_id} WHERE {where} ORDER BY timestamp",
+                       values).fetchall()
     watt_hrs = [row[0] for row in rows]
+    voltages = [row[2] for row in rows if finite_number(row[2]) is not None]
     energy = {
         "count": len(rows),
         "startWh": next((value for value in watt_hrs if finite_number(value) is not None), None),
         "wh": total_change(watt_hrs, 1),
         "miles": total_change([row[1] for row in rows], 0.01),
+        "avgVoltage": sum(voltages) / len(voltages) if voltages else None,
     }
     if len(lap_energy_cache) >= LAP_ENERGY_CACHE_MAX:
         lap_energy_cache.clear()
@@ -159,7 +162,7 @@ def lap_energy(con, car_id, lap):
 
 def lap_metrics(state, car_id):
     # The dashboard's pace numbers from the race's latest complete laps in the database:
-    # the last lap ({seconds, wh, miles}, or None) and the typical lap length in miles (the median)
+    # the last lap ({seconds, wh, miles, avgVoltage}, or None) and the typical lap length in miles (the median)
     metrics = {"lastLap": None, "lapMiles": None}
     if state is None or car_id not in state["cars"]:
         return metrics
@@ -184,8 +187,9 @@ def lap_metrics(state, car_id):
             return metrics
 
         last = energies[-1]
-        if last["wh"] is not None:
-            metrics["lastLap"] = {"seconds": complete[-1]["seconds"], "wh": last["wh"], "miles": last["miles"]}
+        if last["wh"] is not None or last["avgVoltage"] is not None:
+            metrics["lastLap"] = {"seconds": complete[-1]["seconds"], "wh": last["wh"], "miles": last["miles"],
+                                  "avgVoltage": last["avgVoltage"]}
         miles = sorted(energy["miles"] for energy in energies if energy["miles"] is not None and energy["miles"] > 0)
         if miles:
             metrics["lapMiles"] = miles[len(miles) // 2]
@@ -195,7 +199,7 @@ def lap_metrics(state, car_id):
 
 
 def add_lap_energy(car_id, laps):
-    # Add the row count, energy, and distance (lap_energy) to each of the laps from race_laps
+    # Add the row count, energy, distance, and average voltage (lap_energy) to each of the laps from race_laps
     con = open_db_readonly()
     try:
         for lap in laps:

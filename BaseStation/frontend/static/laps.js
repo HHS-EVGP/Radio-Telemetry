@@ -16,6 +16,8 @@ function newLapCar() {
     follow: true, // Keep the newest lap selected as laps finish, until another lap is picked
     hover: null, // Index of the selected lap's point under the pointer
     compare: false, // Show the most efficient lap's speed on the speed chart
+    sortKey: "number", // The table's sorted column, a key of the lap summaries
+    sortDescending: false,
     mapView: null,
     lapCount: null, // From the timing events, to load the laps again when it changes
     loading: false,
@@ -85,7 +87,7 @@ function percentile(values, fraction) {
 }
 
 // A lap's numbers from its points (columns of values in time order, or null before they load).
-// lap is {number, startTs, endTs, startT, seconds, complete, count, startWh, wh, miles} from the
+// lap is {number, startTs, endTs, startT, seconds, complete, count, startWh, wh, miles, avgVoltage} from the
 // server, which works out the energy and distance the same way for the dashboard
 function lapSummary(lap, points) {
   const times = points?.timestamp ?? [];
@@ -348,7 +350,7 @@ function renderSelectedLap(carId) {
   setText(carId + "selSpeedNote", lap?.maxSpeed != null ? `top speed ${lap.maxSpeed.toFixed(1)} mph` : "");
 
   setNum(carId + "selWhMile", lap?.whPerMile, 1);
-  setText(carId + "selWhMileNote", lap?.vsFit != null ? `${lap.vsFit.toFixed(0)}% of the clean lap fit` : "");
+  setText(carId + "selWhMileNote", lap?.vsFit != null ? `${lap.vsFit.toFixed(0)}% of expected` : "");
 
   setNum(carId + "selPeak", lap?.peakCurrent, 0);
   const peakTone = lap?.peakCurrent != null ? levelTone(lap.peakCurrent, PEAK_CURRENT_OK, PEAK_CURRENT_HIGH) : null;
@@ -380,19 +382,43 @@ function cell(text, classes = "") {
   return `<td class="${classes}">${text}</td>`;
 }
 
+// The laps in the table's order. Laps missing the sorted number go last in both directions
+function sortedLaps(car) {
+  const { sortKey, sortDescending } = car;
+  return [...car.laps].sort((a, b) => {
+    const aMissing = !Number.isFinite(a[sortKey]);
+    const bMissing = !Number.isFinite(b[sortKey]);
+    if (aMissing || bMissing) return aMissing - bMissing;
+    return sortDescending ? b[sortKey] - a[sortKey] : a[sortKey] - b[sortKey];
+  });
+}
+
+// Sort by a column ascending, or switch direction if it's already the sorted one
+function sortLapTable(carId, key) {
+  const car = lapCar(carId);
+  car.sortDescending = key === car.sortKey && !car.sortDescending;
+  car.sortKey = key;
+  document.getElementById(carId + "lapTable").closest("table").querySelectorAll("[data-sort]").forEach((button) => {
+    const header = button.closest("th");
+    if (button.dataset.sort === key) header.setAttribute("aria-sort", car.sortDescending ? "descending" : "ascending");
+    else header.removeAttribute("aria-sort");
+  });
+  renderLapTable(carId);
+}
+
 function renderLapTable(carId) {
   const body = document.getElementById(carId + "lapTable");
   if (!body) return;
   const car = lapCar(carId);
   if (!car.laps.length) {
-    body.innerHTML = `<tr><td colspan="17" class="py-6 text-center font-sans text-muted">${noLapsMessage(car)}</td></tr>`;
+    body.innerHTML = `<tr><td colspan="16" class="py-6 text-center font-sans text-muted">${noLapsMessage(car)}</td></tr>`;
     return;
   }
 
   const fastest = fastestLap(car);
   const efficient = bestLap(car);
   const best = "font-semibold text-good";
-  body.innerHTML = car.laps.map((lap) => {
+  body.innerHTML = sortedLaps(car).map((lap) => {
     const selected = lap.number === car.selected ? "bg-slate-100 dark:bg-slate-800" : "";
     const overBudget = lap.wh != null && lap.whAllowed != null && lap.wh > lap.whAllowed;
     let whClass = overBudget && lap.complete ? "text-bad" : "";
@@ -417,7 +443,6 @@ function renderLapTable(carId) {
       cell(lap.fullThrottle != null ? lap.fullThrottle.toFixed(0) + "%" : "—") +
       cell(lap.coasting != null ? lap.coasting.toFixed(0) + "%" : "—") +
       cell(lap.braking != null ? lap.braking.toFixed(0) + "%" : "—") +
-      cell(fixed(lap.brakePower, 1), lap.brakePower > 0 ? "text-warn" : "") +
       cell(fixed(lap.minVoltage, 1)) +
       cell(lap.dataPercent != null ? lap.dataPercent.toFixed(0) + "%" : "—", lap.dataPercent < DATA_LOW_PERCENT ? "text-warn" : "") +
       `</tr>`;
@@ -990,9 +1015,13 @@ document.addEventListener("DOMContentLoaded", () => {
       stepLap(carId, step);
     });
 
-    document.getElementById(carId + "lapTable")?.addEventListener("click", (event) => {
+    const table = document.getElementById(carId + "lapTable");
+    table?.addEventListener("click", (event) => {
       const row = event.target.closest("[data-lap]");
       if (row) selectLap(carId, Number(row.dataset.lap));
+    });
+    table?.closest("table").querySelectorAll("[data-sort]").forEach((button) => {
+      button.addEventListener("click", () => sortLapTable(carId, button.dataset.sort));
     });
   }
 

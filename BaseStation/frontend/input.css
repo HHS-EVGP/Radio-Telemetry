@@ -216,6 +216,27 @@
     @apply border-b-0;
   }
 
+  /* A column title that sorts its table. The arrow always takes up space, so columns don't shift */
+  .sort-btn {
+    @apply cursor-pointer hover:text-slate-900 dark:hover:text-white;
+  }
+
+  .sort-btn::after {
+    @apply invisible ml-0.5 content-['↑'];
+  }
+
+  th[aria-sort] .sort-btn {
+    @apply text-slate-900 dark:text-white;
+  }
+
+  th[aria-sort] .sort-btn::after {
+    @apply visible;
+  }
+
+  th[aria-sort="descending"] .sort-btn::after {
+    @apply content-['↓'];
+  }
+
   /* A status dot, colored with the bg-good/bg-warn/bg-bad classes */
   .status-dot {
     @apply inline-block size-2.5 shrink-0 rounded-full bg-slate-300 dark:bg-slate-600;

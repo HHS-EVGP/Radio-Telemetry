@@ -135,29 +135,28 @@
   <!-- Every lap's numbers -->
   <section class="card">
     <h3 class="card-title">Lap by lap
-      <span class="text-xs font-normal tracking-normal normal-case">Click a row to see that lap</span>
+      <span class="text-xs font-normal tracking-normal normal-case">Click a row to see that lap, or a column title to sort</span>
     </h3>
     <div class="overflow-x-auto">
       <table class="data-table num">
         <thead>
           <tr>
-            <th>Lap</th>
-            <th>Time</th>
-            <th title="Energy used">Wh</th>
-            <th title="Energy the budget allowed for the lap, from the energy left when it started">Allowed</th>
-            <th>Wh/mi</th>
-            <th title="Energy compared to the clean lap fit at the lap's speed (under 100% is better than the fit)">vs fit</th>
-            <th>Avg mph</th>
-            <th>Max mph</th>
-            <th title="98th percentile of current">Peak A</th>
-            <th>Avg W</th>
-            <th>Regen Wh</th>
-            <th>Full thr.</th>
-            <th>Coast</th>
-            <th>Brake</th>
-            <th title="Seconds with the brake on while drawing current">Brake + power</th>
-            <th>Min V</th>
-            <th title="Packets in the database compared to how many the car sends">Data</th>
+            <th aria-sort="ascending"><button type="button" class="sort-btn" data-sort="number">Lap</button></th>
+            <th><button type="button" class="sort-btn" data-sort="seconds">Time</button></th>
+            <th title="Energy used"><button type="button" class="sort-btn" data-sort="wh">Wh</button></th>
+            <th title="Energy the budget allowed for the lap, from the energy left when it started"><button type="button" class="sort-btn" data-sort="whAllowed">Allowed</button></th>
+            <th><button type="button" class="sort-btn" data-sort="whPerMile">Wh/mi</button></th>
+            <th title="Energy used compared to what the car normally needs at this lap's average speed, based on past races. 100% is normal, and lower is more efficient (90% means 10% less energy than expected)"><button type="button" class="sort-btn" data-sort="vsFit">vs expected</button></th>
+            <th><button type="button" class="sort-btn" data-sort="avgSpeed">Avg mph</button></th>
+            <th><button type="button" class="sort-btn" data-sort="maxSpeed">Max mph</button></th>
+            <th title="98th percentile of current"><button type="button" class="sort-btn" data-sort="peakCurrent">Peak A</button></th>
+            <th><button type="button" class="sort-btn" data-sort="power">Avg W</button></th>
+            <th><button type="button" class="sort-btn" data-sort="regenWh">Regen Wh</button></th>
+            <th><button type="button" class="sort-btn" data-sort="fullThrottle">Full thr.</button></th>
+            <th><button type="button" class="sort-btn" data-sort="coasting">Coast</button></th>
+            <th><button type="button" class="sort-btn" data-sort="braking">Brake</button></th>
+            <th><button type="button" class="sort-btn" data-sort="minVoltage">Min V</button></th>
+            <th title="Packets in the database compared to how many the car sends"><button type="button" class="sort-btn" data-sort="dataPercent">Data</button></th>
           </tr>
         </thead>
         <tbody id="{{ car_id }}lapTable"></tbody>

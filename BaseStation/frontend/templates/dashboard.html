@@ -10,7 +10,7 @@
 {# This page builds the UI for each car in `cars` (CARS in BaseStation/common.py) #}
 
 {# Summary of one car for the pit board, which keeps both cars visible together: laps, lap times,
-   speed, projected energy, and the Lap +/- buttons (hidden until race control is unlocked).
+   speed, and the Lap +/- buttons (hidden until race control is unlocked).
    Called once per car from the loop in <main> #}
 {% macro pit_card(car_id, name, accent) %}
 <section class="card {{ accent }} border-t-4 border-t-(--car) p-3 sm:p-4">
@@ -22,22 +22,23 @@
     <span id="{{ car_id }}pitBattery" class="pill pill-gray shrink-0 whitespace-nowrap">Battery —</span>
   </div>
 
-  <div class="flex flex-wrap items-end justify-between gap-x-3 gap-y-2">
-    <div>
-      <p class="stat-label">Laps</p>
-      <p id="{{ car_id }}laps" class="num text-4xl leading-none font-bold sm:text-5xl">—</p>
+  <!-- All on one line when the card is wide enough, otherwise the smaller numbers go below -->
+  <div class="@container">
+    <div class="flex flex-wrap items-baseline-last justify-between gap-x-2 gap-y-3 @min-[23rem]:flex-nowrap">
+      <div>
+        <p class="stat-label">Laps</p>
+        <p id="{{ car_id }}laps" class="num text-4xl leading-none font-bold sm:text-5xl @min-[23rem]:text-4xl @min-[27rem]:text-5xl">—</p>
+      </div>
+      <div>
+        <p class="stat-label">Lap time</p>
+        <p id="{{ car_id }}lapTime" class="num text-2xl leading-none font-semibold sm:text-3xl @min-[23rem]:text-2xl @min-[27rem]:text-3xl">—</p>
+      </div>
+      <div class="grid w-full grid-cols-2 gap-2 whitespace-nowrap @xs:grid-cols-3 @min-[23rem]:contents [&_.stat-value]:max-sm:text-base">
+        {{ stat(car_id ~ "lastLapTime", "Last lap") }}
+        {{ stat(car_id ~ "fastestLapTime", "Fastest") }}
+        {{ stat(car_id ~ "pitSpeed", "Speed", "mph") }}
+      </div>
     </div>
-    <div class="sm:text-right">
-      <p class="stat-label">Lap time</p>
-      <p id="{{ car_id }}lapTime" class="num text-2xl leading-none font-semibold sm:text-3xl">—</p>
-    </div>
-  </div>
-
-  <div class="mt-3 grid grid-cols-2 gap-x-2 gap-y-2 sm:mt-4 sm:gap-3 xl:grid-cols-4 [&_.stat-value]:max-sm:text-base">
-    {{ stat(car_id ~ "lastLapTime", "Last lap") }}
-    {{ stat(car_id ~ "fastestLapTime", "Fastest") }}
-    {{ stat(car_id ~ "pitSpeed", "Speed", "mph") }}
-    {{ stat(car_id ~ "pitEnergy", "Proj. energy", "%") }}
   </div>
 
   {# Disabled buttons ignore the pointer, so the tooltip for them goes on this container #}
@@ -118,10 +119,11 @@
         {{ meter(car_id ~ "powerBar", car_id ~ "powerMark", "h-3.5") }}
       </div>
 
-      <div class="tile grid grid-cols-2 gap-3">
+      <div class="tile grid grid-cols-2 gap-3 sm:grid-cols-3">
         {{ stat(car_id ~ "restVoltage", "Resting voltage (while active)", "V") }}
         {{ stat(car_id ~ "resistance", "Resistance", "Ω") }}
-        <p class="col-span-2 text-xs text-muted">
+        {{ stat(car_id ~ "lastLapVoltage", "Avg. voltage (last lap)", "V") }}
+        <p class="col-span-full text-xs text-muted">
           Battery: <span id="{{ car_id }}battStatus" class="font-semibold">Estimating…</span>
           (warns below <span data-config="vocWarning">47.5</span> V or above <span data-config="rWarning">0.14</span> Ω, about 7–10 min before the voltage collapses)
         </p>

@@ -18,7 +18,7 @@ function newCarState() {
     lapCount: null,
     startTs: null, // Car timestamp where the race started
     lapStartTs: null, // Car timestamp where the lap in progress started
-    lastLap: null, // {seconds, wh, miles} of the last complete lap, from the database
+    lastLap: null, // {seconds, wh, miles, avgVoltage} of the last complete lap, from the database
     lapMiles: null, // Typical lap length in miles, from the last few complete laps
     batt: { voc: null, r: null, lowCount: 0 }, // Latest estimate from the car, and how many in a row were low (at most one per 25 s)
     mapHover: null, // The map point under the pointer, shown in the map tooltip
@@ -262,10 +262,8 @@ function renderMetrics(carId) {
   const projWhTone = projWhPct != null ? budgetTone(projWhPct) : null;
   setNum(carId + "projWh", projWh, 0);
   setNum(carId + "projWhPct", projWhPct, 0);
-  setNum(carId + "pitEnergy", projWhPct, 0);
   setWidth(carId + "projWhBar", projWhPct / PROJECTION_MAX * 100);
   setTone(document.getElementById(carId + "projWhBar"), BG_TONES, projWhTone ?? "green");
-  setTone(document.getElementById(carId + "pitEnergy"), TEXT_TONES, projWhTone);
   setTone(document.getElementById(carId + "projWhPct"), TEXT_TONES, projWhTone);
 
   const projAh = ready && car.ampHrs != null ? car.ampHrs / t * RACE_SECONDS : null;
@@ -303,6 +301,8 @@ function renderMetrics(carId) {
   const lapSpeed = rates.speed ?? targetSpeed(rates.power);
   const [adviceText, adviceTone] = paceAdvice(active, car.lapCount, target, lapSpeed);
   setPill(carId + "paceAdvice", adviceText, adviceTone);
+
+  setNum(carId + "lastLapVoltage", car.lastLap?.avgVoltage, 2);
 
   // Update the battery warning on the page
   const status = batteryStatus(car.batt);
