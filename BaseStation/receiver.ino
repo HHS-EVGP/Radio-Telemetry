@@ -65,6 +65,7 @@ void onDataRecv(const uint8_t *mac, const uint8_t *incomingData, int len) {
   doc["pitch"] = carData.pitch;
   doc["heading"] = carData.heading;
   doc["altitude"] = carData.altitude;
+  doc["late"] = carData.late;
 
   // Print the json to serial
   String serialData;

@@ -6,8 +6,9 @@ function updateDashboard(data, carId) {
   blinkLiveDot(carId);
 
   // The car sends its newest packet first and fills in the ones it couldn't deliver
-  // afterwards. Those only go into the history, the readings stay on the newest packet
-  const late = isLatePacket(car, data);
+  // afterwards. Those are marked late by the car and only go into the history, the readings
+  // stay on the newest packet
+  const late = data.late === true;
   if (!late) {
     car.lastPacket = data;
     showReadings(carId, data);
@@ -94,13 +95,11 @@ async function fillReadings() {
     const latest = await fetchJson("/api/latest");
     for (const [carId, { packet, age, raceStartedAt, raceSeconds }] of Object.entries(latest)) {
       const car = carState(carId);
-      // Keep a packet that arrived during the request, unless it's older (from the car's backlog)
-      const arrived = car.lastPacket !== (before[carId] ?? null);
-      if (arrived && !(toNum(car.lastPacket.timestamp) < toNum(packet.timestamp))) continue;
+      // Keep a live packet that arrived during the request
+      if (car.lastPacket !== (before[carId] ?? null)) continue;
 
       car.lastReceived = Math.max(car.lastReceived ?? 0, Date.now() - age * 1000);
       car.lastPacket = packet;
-      car.lateRun = null;
       showReadings(carId, packet);
       updateGauges(carId, packet);
       updateMetrics(carId, packet);

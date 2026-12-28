@@ -20,9 +20,6 @@
   <link href="{{ url_for('static', filename='style.css') }}" rel="stylesheet">
   <!-- Settings shared with the Python code (BaseStation/common.py, and the battery warning in telemetry.py) -->
   <script>
-    const LATE_PACKET_MAX = {{ late_packet_max | tojson }};
-    const LATE_PACKET_RESYNC = {{ late_packet_resync | tojson }};
-    const LATE_PACKET_RESYNC_STEP = {{ late_packet_resync_step | tojson }};
     const CAR_IDS = {{ cars | list | tojson }};
     const VOC_WARNING = {{ voc_warning | tojson }};
     const R_WARNING = {{ r_warning | tojson }};

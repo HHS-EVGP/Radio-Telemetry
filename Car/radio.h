@@ -67,6 +67,11 @@ void queuePacket(const TelemetryPacket &packet)
   {
     dropOldestPacket();
   }
+  // The packet before this one isn't the newest anymore, so if it's sent from now on it's late
+  if (backlogCount > 0)
+  {
+    backlogAt(backlogCount - 1).late = true;
+  }
   backlogAt(backlogCount) = packet;
   backlogCount++;
 }

@@ -63,8 +63,7 @@ const diagCars = {};
 
 function newDiagCar() {
   return {
-    lastPacket: null, // The newest packet, for isLatePacket (strategy.js)
-    lateRun: null,
+    lastPacket: null, // The newest live packet
     lastReceived: null, // Date.now() of the last packet
     startedAt: Date.now(), // When the counts started (page opened or reset)
     total: 0,
@@ -115,7 +114,7 @@ function handlePacket(data) {
   if (!CAR_IDS.includes(carId)) return;
   const car = diagCar(carId);
   const now = Date.now();
-  const late = isLatePacket(car, data);
+  const late = data.late === true; // Marked by the car
   const timestamp = toNum(data.timestamp);
   const newest = toNum(car.lastPacket?.timestamp);
 
@@ -129,7 +128,8 @@ function handlePacket(data) {
   car.perSecond.set(second, counts);
 
   if (late) {
-    car.deepestLate = Math.max(car.deepestLate ?? 0, newest - timestamp);
+    // The page may not have gotten a live packet yet, or the car's clock wasn't set
+    if (Number.isFinite(newest - timestamp)) car.deepestLate = Math.max(car.deepestLate ?? 0, newest - timestamp);
     // A late packet that falls in a gap fills it in
     const gap = car.gaps.find((item) => timestamp > item.at && timestamp < item.at + item.seconds);
     if (gap) gap.filled++;
@@ -145,6 +145,7 @@ function handlePacket(data) {
 
   // Every listed field, plus any field the car sends that isn't listed
   const names = new Set([...Object.keys(DIAG_FIELDS), ...Object.keys(data)]);
+  names.delete("late"); // Counted above, and always false in the live values
   for (const name of names) {
     const field = fieldState(carId, name);
     const value = data[name];
@@ -170,7 +171,7 @@ function addGap(car, at, seconds) {
 function resetCar(carId) {
   const car = diagCar(carId);
   const fresh = newDiagCar();
-  // Keep the newest packet so the next one isn't counted as late or as a gap, and keep the table rows
+  // Keep the newest packet so the next one can still be checked for a gap, and keep the table rows
   fresh.lastPacket = car.lastPacket;
   fresh.lastReceived = car.lastReceived;
   fresh.clockOffset = car.clockOffset;

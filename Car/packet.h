@@ -52,6 +52,9 @@ typedef struct TelemetryPacket
   float pitch;
   float heading;
   float altitude;
+
+  // Radio
+  bool late = false; // A newer packet was recorded before this one was delivered, set by queuePacket()
 } TelemetryPacket;
 
 // The current data that all functions update

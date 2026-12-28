@@ -81,6 +81,7 @@ def step(car_id, car, dt):
         "pitch": 0.0,
         "heading": heading,
         "altitude": 50.0,
+        "late": False,
     }
 
 

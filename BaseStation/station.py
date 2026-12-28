@@ -11,13 +11,14 @@ import serial.tools.list_ports
 from common import CARS, DB_PATH, REDIS_URL, RECEIVER_STATUS_KEY
 
 # Telemetry fields stored in the database, in column order (after timestamp)
-# The names match the packet fields in the car firmware and the JSON from the receiver
+# These names match the packet fields in the car firmware and the JSON from the receiver
 DATA_FIELDS = [
     "ampHrs", "voltage", "current", "speed", "distance",
     "wattHrs", "restVoltage", "resistance",
     "fix", "gpsX", "gpsY",
     "throttle", "brake", "motorTemp", "batt1", "batt2", "batt3", "batt4",
     "ambientTemp", "roll", "pitch", "heading", "altitude",
+    "late",
 ]
 
 # The receiver's USB to UART bridge chip shows up with one of these in its port description
@@ -147,7 +148,8 @@ def setup_table(table, con):
             pitch REAL,
             heading REAL,
             altitude REAL,
-            laps NUMERIC
+            laps NUMERIC,
+            late INTEGER
         )
     """)
 

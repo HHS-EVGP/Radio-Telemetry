@@ -1,32 +1,3 @@
-//// Late packets ////
-// The race clock (race, raceActive, raceSecondsNow) is in page.js
-// The car sends its newest packet first and fills in the ones it couldn't deliver afterwards.
-// Only the car's timestamps are compared, so the car and base station clocks don't need to agree.
-// The newest packet is live, and a late packet is placed by how far it is behind the newest one
-// The backlog is sent newest first, so real late packets count down in time. Late packets
-// that keep counting up are live, and the packet on display had a clock that jumped ahead
-// (it would otherwise freeze the readings until the car's clock caught up to it)
-
-// True when a packet was recorded before the one on display
-function isLatePacket(car, data) {
-  const timestamp = toNum(data.timestamp);
-  const behind = toNum(car.lastPacket?.timestamp) - timestamp;
-  if (!(behind > 0 && behind < LATE_PACKET_MAX)) {
-    car.lateRun = null;
-    return false;
-  }
-
-  const run = car.lateRun;
-  if (run && timestamp > run.last && timestamp - run.last <= LATE_PACKET_RESYNC_STEP) {
-    run.last = timestamp;
-  } else {
-    car.lateRun = { first: timestamp, last: timestamp };
-  }
-  if (car.lateRun.last - car.lateRun.first < LATE_PACKET_RESYNC) return true;
-
-  car.lateRun = null;
-  return false;
-}
 
 //// Per car state for the pace and energy metrics ////
 // The laps, their energy, and the battery warning are kept by the server (webserver.py) and come
@@ -35,8 +6,7 @@ const cars = {};
 
 function newCarState() {
   return {
-    lastPacket: null, // The newest packet (by car time), the one on display
-    lateRun: null, // {first, last} car times of the late packets in a row that count up, from isLatePacket
+    lastPacket: null, // The newest live packet, the one on display
     lastReceived: null, // Last time we got a packet
     dataT: null, // Race time the newest packet arrived, the "now" for the metrics
     wh: null, // Wh used, from the car
@@ -238,7 +208,7 @@ function pointsSince(points, timestamp) {
   return points.slice(low);
 }
 
-// Take in a packet. late is true for a packet older than the one on display, which only fills in the map
+// Take in a packet. late is true for a packet from the car's backlog, which only fills in the map
 function updateMetrics(carId, data, late = false) {
   const car = carState(carId);
 

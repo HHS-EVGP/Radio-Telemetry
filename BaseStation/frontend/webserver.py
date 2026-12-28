@@ -21,8 +21,7 @@ import uuid
 from flask import Flask, render_template, jsonify, request
 from flask_sse import sse
 
-from BaseStation.common import (BASE_DIR, CARS, REDIS_URL,
-                                LATE_PACKET_MAX, LATE_PACKET_RESYNC, LATE_PACKET_RESYNC_STEP)
+from BaseStation.common import BASE_DIR, CARS, REDIS_URL
 from BaseStation.frontend.autolap import check_auto_lap
 from BaseStation.frontend.database import (DB_RECENT_SECONDS, add_lap_energy, database_health, race_laps,
                                            read_lap_points)
@@ -285,9 +284,7 @@ def diagnostic_data():
 ## Pages ##
 def render_page(template):
     # Every page shares the top bar and settings in base.html
-    return render_template(template, cars=CARS, late_packet_max=LATE_PACKET_MAX,
-                           late_packet_resync=LATE_PACKET_RESYNC, late_packet_resync_step=LATE_PACKET_RESYNC_STEP,
-                           voc_warning=VOC_WARNING, r_warning=R_WARNING)
+    return render_template(template, cars=CARS, voc_warning=VOC_WARNING, r_warning=R_WARNING)
 
 
 @app.route("/")

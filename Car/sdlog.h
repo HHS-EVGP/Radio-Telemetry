@@ -17,7 +17,7 @@ void initSD()
   }
 }
 
-// One CSV line with every field of the packet, in struct order
+// One CSV line with every field of the packet, in struct order (except late, which is only for the radio)
 String packetToString(const TelemetryPacket &packet)
 {
   String s = "";

@@ -8,7 +8,7 @@ import redis
 import sqlite3
 import time
 
-from BaseStation.common import CARS, DB_PATH, LATE_PACKET_MAX, LATE_PACKET_RESYNC, LATE_PACKET_RESYNC_STEP
+from BaseStation.common import CARS, DB_PATH
 from BaseStation.frontend.database import battery_estimates, gps_points, open_db_readonly
 from BaseStation.frontend.state import finite_number, race_elapsed, redis_client
 
@@ -26,7 +26,7 @@ LOW_COUNT_INTERVAL = 25  # Seconds between low estimates that count, so a brief 
 LATEST_PACKET_KEY = "latest_packet:"  # Followed by the car id
 LATEST_PACKET_TTL = 4 * 3600  # Seconds a packet is kept after the car was last heard from
 
-# Latest telemetry seen per car (in this worker): {car_id: {"timestamp", "received"}}
+# Latest live telemetry seen per car (in this worker): {car_id: {"timestamp", "received"}}
 latest_telemetry = {}
 
 # What this worker last saved to LATEST_PACKET_KEY per car: {"packet", "received": server time the
@@ -48,24 +48,10 @@ battery = {car_id: {"voc": None, "r": None, "lowCount": 0, "countedAt": None} fo
 def record_latest(data):
     # Keep the car's newest packet, so car_timestamp() works in whichever worker handles a request.
     # Returns True if the packet is live (not a late one from the car's backlog)
-    timestamp = data.get("timestamp")
-    latest = latest_telemetry.get(data["id"])
-
-    # Packets older than the newest one are from the car's backlog, so they're skipped.
-    # Like isLatePacket in strategy.js, late packets that keep counting up are live instead
-    if latest and timestamp is not None and latest["timestamp"] is not None:
-        behind = latest["timestamp"] - timestamp
-        if 0 < behind < LATE_PACKET_MAX:
-            run = latest["late_run"]
-            if run and run[1] < timestamp <= run[1] + LATE_PACKET_RESYNC_STEP:
-                run[1] = timestamp
-            else:
-                run = latest["late_run"] = [timestamp, timestamp]
-            if run[1] - run[0] < LATE_PACKET_RESYNC:
-                return False
-
-    # late_run is [first, last] car times of the late packets in a row that count up
-    latest_telemetry[data["id"]] = {"timestamp": timestamp, "received": time.time(), "late_run": None}
+    # The car marks the late packets
+    if data.get("late"):
+        return False
+    latest_telemetry[data["id"]] = {"timestamp": data.get("timestamp"), "received": time.time()}
     return True
 
 
@@ -160,14 +146,14 @@ def add_map_point(data):
 
 ## Loading when a worker starts ##
 def seed_latest_packets():
-    # A worker that starts (or restarts) knows the cars' newest packets, so it can tell that
-    # packets from a backlog are late
+    # A worker that starts (or restarts) knows the cars' newest packets, so car_timestamp()
+    # and /api/latest work before the next live packet arrives
     for car_id in CARS:
         latest = load_latest_packet(car_id)
         if latest and car_id not in latest_telemetry:
             latest_packets[car_id] = latest
             latest_telemetry[car_id] = {"timestamp": latest["packet"].get("timestamp"),
-                                        "received": latest["received"], "late_run": None}
+                                        "received": latest["received"]}
 
 
 def seed_from_database():
