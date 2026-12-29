@@ -14,6 +14,7 @@ function newCarState() {
     // [x, y, current, speed, timestamp] GPS points in time order: the server's recent points
     // (/api/track) and the ones this page received since
     points: [],
+    accel: [], // [timestamp, x, y, z] acceleration in time order, for the last ACCEL_HISTORY_SECONDS
     // From the timing events
     lapCount: null,
     startTs: null, // Car timestamp where the race started

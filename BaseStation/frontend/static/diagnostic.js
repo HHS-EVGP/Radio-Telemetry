@@ -32,6 +32,9 @@ const DIAG_FIELDS = {
   pitch: { unit: "°" },
   heading: { unit: "°", check: (value) => value < 0 || value > 360 ? "Outside 0 to 360°" : null },
   altitude: { unit: "m" },
+  accelX: { unit: "m/s²" },
+  accelY: { unit: "m/s²" },
+  accelZ: { unit: "m/s²" },
 };
 
 function tempCheck(value) {

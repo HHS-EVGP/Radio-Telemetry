@@ -28,8 +28,66 @@ Adafruit_BMP085_Unified bmp = Adafruit_BMP085_Unified(18001);
 // Use the average sea level pressure
 float seaLevelPressure = SENSORS_PRESSURE_SEALEVELHPA;
 
+// IMU mounting offsets
+const float pitchOffset = 123.25;
+const float rollOffset = 25;
+const float headingOffset = 0;
+
+// The car's axes as seen by the IMU, set by initIMUOffsets()
+float carForward[3];
+float carLeft[3];
+float carUp[3];
+
+// Since the IMU is tilted, simply subtracting from each angle would affect other axes,
+// so we work out the direction of every actual axis
+void initIMUOffsets()
+{
+  float sinPitch = sin(radians(pitchOffset));
+  float sinRoll = sin(radians(rollOffset));
+  float cosRoll = cos(radians(rollOffset));
+
+  // Determine the x, y, and z ofsets for up
+  carUp[0] = sinPitch;
+  carUp[1] = sinRoll;
+  carUp[2] = sqrt(fmax(0.0, 1 - sinPitch * sinPitch - sinRoll * sinRoll));
+  if (cos(radians(pitchOffset)) < 0)
+  {
+    carUp[2] = -carUp[2]; // Mounted upside down
+  }
+
+  // Determine the ofsets for the left and forward axes
+  float left[3] = {-sinRoll * carUp[0] / cosRoll, cosRoll, -sinRoll * carUp[2] / cosRoll};
+  float forward[3] = {
+      left[1] * carUp[2] - left[2] * carUp[1],
+      left[2] * carUp[0] - left[0] * carUp[2],
+      left[0] * carUp[1] - left[1] * carUp[0]};
+
+  // Turn forward and left by the heading offset
+  float sinHeading = sin(radians(headingOffset));
+  float cosHeading = cos(radians(headingOffset));
+  for (int i = 0; i < 3; i++)
+  {
+    carForward[i] = forward[i] * cosHeading + left[i] * sinHeading;
+    carLeft[i] = left[i] * cosHeading - forward[i] * sinHeading;
+  }
+}
+
+// Rotate a sensor reading from the IMU's axes to the car's (x forward, y left, z up)
+void applyIMUOffsets(sensors_vec_t &reading)
+{
+  float x = reading.x;
+  float y = reading.y;
+  float z = reading.z;
+
+  reading.x = x * carForward[0] + y * carForward[1] + z * carForward[2];
+  reading.y = x * carLeft[0] + y * carLeft[1] + z * carLeft[2];
+  reading.z = x * carUp[0] + y * carUp[1] + z * carUp[2];
+}
+
 void initIMU()
 {
+  initIMUOffsets();
+
   if (!accel.begin())
   {
     fatalError("IMU Accelerometer Initialization Error");
@@ -51,23 +109,27 @@ void getIMU()
   sensors_event_t bmpEvent;
   sensors_vec_t orientation;
 
-  // Pitch and roll
+  // Acceleration, pitch, and roll
   accel.getEvent(&accelEvent);
+  applyIMUOffsets(accelEvent.acceleration);
   if (dof.accelGetOrientation(&accelEvent, &orientation))
   {
     carData.roll = orientation.roll;
     carData.pitch = orientation.pitch;
+    carData.accelX = accelEvent.acceleration.x;
+    carData.accelY = accelEvent.acceleration.y;
+    carData.accelZ = accelEvent.acceleration.z;
   }
   else
   {
     warning("No Accelerometer Value!");
     carData.roll = carData.pitch = NAN;
+    carData.accelX = carData.accelY = carData.accelZ = NAN;
   }
-
-  // TODO: Acceleration calibrated based on pitch and roll
 
   // Heading
   mag.getEvent(&magEvent);
+  applyIMUOffsets(magEvent.magnetic);
   if (dof.magGetOrientation(SENSOR_AXIS_Z, &magEvent, &orientation))
   {
     carData.heading = orientation.heading;

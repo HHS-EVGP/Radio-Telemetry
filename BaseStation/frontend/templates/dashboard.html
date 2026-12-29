@@ -50,7 +50,7 @@
 {% endmacro %}
 
 {# All the details for one car: pace and energy, track map, driver inputs, temperatures,
-   and orientation. Every element id starts with `car_id` (for example "blue_445speed")
+   orientation, and acceleration. Every element id starts with `car_id` (for example "blue_445speed")
    so the scripts can tell the cars apart. Called once per car from the loop in <main> #}
 {% macro car_panel(car_id, name, accent) %}
 <div class="{{ accent }} flex min-w-0 flex-col gap-4">
@@ -251,6 +251,46 @@
       </div>
     </section>
   </div>
+
+  <!-- Acceleration -->
+  <section class="card">
+    <h3 class="card-title">Acceleration <span class="font-normal normal-case">m/s²</span></h3>
+    <!-- The graph goes to the right of the plot and numbers when the card is wide enough, otherwise below -->
+    <div class="@container">
+      <div class="flex flex-col gap-4 @min-[26rem]:flex-row @min-[26rem]:items-center">
+        <div class="shrink-0 @min-[26rem]:w-48">
+          <!-- Seen from above with the front of the car at the top, the dot is moved by visuals.js -->
+          <svg viewBox="-62 -62 124 124" class="mx-auto w-40" role="img" aria-label="Forward and sideways acceleration">
+            <circle r="46" stroke-width="2" class="fill-slate-50 stroke-slate-300 dark:fill-slate-950/60 dark:stroke-slate-700" />
+            <g fill="none" class="stroke-slate-300 dark:stroke-slate-700">
+              <circle r="23" stroke-dasharray="3 3" />
+              <path d="M -46 0 H 46 M 0 -46 V 46" />
+            </g>
+            <g text-anchor="middle" dominant-baseline="middle" class="fill-slate-500 text-[9px] font-semibold dark:fill-slate-400">
+              <text y="-54">Front</text>
+              <text y="55">Rear</text>
+              <text x="-54">L</text>
+              <text x="54">R</text>
+            </g>
+            <circle id="{{ car_id }}accelDot" r="5" fill="var(--car)" stroke="white" stroke-width="1.5" visibility="hidden" />
+          </svg>
+          <div class="mt-3 grid grid-cols-3 gap-2 text-center">
+            {{ stat(car_id ~ "accelX", "Forward") }}
+            {{ stat(car_id ~ "accelY", "Left") }}
+            {{ stat(car_id ~ "accelZ", "Up") }}
+          </div>
+        </div>
+        <div class="min-w-0 flex-1">
+          <div class="legend">
+            <span class="legend-item"><span class="h-0.5 w-4 bg-(--car)"></span><b>Forward</b></span>
+            <span class="legend-item"><span class="h-0.5 w-4 bg-amber-500"></span><b>Left</b></span>
+            <span class="legend-item"><span class="h-0.5 w-4 bg-emerald-500"></span><b>Up</b></span>
+          </div>
+          <svg id="{{ car_id }}accelChart" class="h-52 w-full text-muted" role="img" aria-label="Acceleration over the last minute"></svg>
+        </div>
+      </div>
+    </div>
+  </section>
 </div>
 {% endmacro %}
 

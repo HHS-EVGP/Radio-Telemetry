@@ -18,6 +18,7 @@ DATA_FIELDS = [
     "fix", "gpsX", "gpsY",
     "throttle", "brake", "motorTemp", "batt1", "batt2", "batt3", "batt4",
     "ambientTemp", "roll", "pitch", "heading", "altitude",
+    "accelX", "accelY", "accelZ",
     "late",
 ]
 
@@ -148,6 +149,9 @@ def setup_table(table, con):
             pitch REAL,
             heading REAL,
             altitude REAL,
+            accelX REAL,
+            accelY REAL,
+            accelZ REAL,
             laps NUMERIC,
             late INTEGER
         )

@@ -21,6 +21,8 @@ const HOT_TEMP = 50; // °C, temperatures above this turn red
 const WARM_TEMP = 40;
 // Unplugged thermistors may float, which the car catches, but it is good to be safe on this side too
 const DISCONNECTED_TEMP = -10;
+const ACCEL_MAX = 15; // m/s², edge of the acceleration plot
+const ACCEL_HISTORY_SECONDS = 120; // Seconds shown in the acceleration graph (the server keeps the same time, ACCEL_SECONDS in telemetry.py)
 const PEAK_CURRENT_OK = 30; // A, lap peak currents (98th percentile) above these are harsh on the battery
 const PEAK_CURRENT_HIGH = 40;
 const MAP_CURRENT_MAX = 40; // A, red end of the map colors
@@ -55,6 +57,7 @@ const NUMERIC_FIELDS = {
   ampHrs: 2, voltage: 1, current: 1, speed: 1, distance: 2,
   wattHrs: 0, restVoltage: 2, resistance: 3,
   roll: 1, pitch: 1, heading: 0, altitude: 1,
+  accelX: 1, accelY: 1, accelZ: 1,
   gpsX: 1, gpsY: 1,
 };
 

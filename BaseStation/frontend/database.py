@@ -244,6 +244,14 @@ def gps_points(con, car_id, limit):
             for x, y, current, speed, timestamp in reversed(rows)]
 
 
+def acceleration_points(con, car_id, seconds):
+    # The car's acceleration over its newest seconds of data, [timestamp, x, y, z] in time order
+    rows = con.execute(f"SELECT timestamp, accelX, accelY, accelZ FROM {car_id} "
+                       f"WHERE timestamp >= (SELECT MAX(timestamp) FROM {car_id}) - ? "
+                       "ORDER BY timestamp", [seconds]).fetchall()
+    return [list(row) for row in rows]
+
+
 ## Diagnostics ##
 def database_health():
     # Size of the database and the rows saved for each car, for the diagnostics page

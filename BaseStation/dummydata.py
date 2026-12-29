@@ -16,6 +16,8 @@ TRACK_HEIGHT = 20
 GPS_ORIGIN_X = -8574000  # Where the track is on the map, in meters
 GPS_ORIGIN_Y = 4705000
 METERS_PER_MILE = 1609.34
+CORNER_RADIUS = 38  # Meters, for the sideways acceleration
+GRAVITY = 9.81  # m/s^2
 
 
 def new_car():
@@ -52,6 +54,12 @@ def step(car_id, car, dt):
     car["wattHrs"] += voltage * current * dt / 3600
     car["motorTemp"] += (current * 0.02 - (car["motorTemp"] - 25) * 0.002) * dt
 
+    # Forward acceleration is the rate of change of the speed above (without the random part),
+    # and sideways is toward the inside of the corner, which is always to the left
+    speed_ms = speed * METERS_PER_MILE / 3600
+    accel_x = 8 * METERS_PER_MILE / 3600 * math.sin(2 * angle) * 2 * math.pi * speed_ms / LAP_LENGTH
+    accel_y = speed_ms ** 2 / CORNER_RADIUS * corner
+
     # Compass heading of the direction the car is moving (counterclockwise around the oval)
     heading = math.degrees(math.atan2(-TRACK_WIDTH * math.sin(angle), TRACK_HEIGHT * math.cos(angle))) % 360
 
@@ -81,6 +89,9 @@ def step(car_id, car, dt):
         "pitch": 0.0,
         "heading": heading,
         "altitude": 50.0,
+        "accelX": accel_x + random.uniform(-0.2, 0.2),
+        "accelY": accel_y + random.uniform(-0.2, 0.2),
+        "accelZ": GRAVITY + random.uniform(-0.3, 0.3),
         "late": False,
     }
 

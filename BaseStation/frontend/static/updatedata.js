@@ -15,6 +15,8 @@ function updateDashboard(data, carId) {
     updateGauges(carId, data);
   }
 
+  addAccelPoint(carId, data, late);
+  drawAccelChart(carId);
   updateMetrics(carId, data, late);
   renderMetrics(carId);
   updateLiveStatus();
@@ -78,13 +80,14 @@ function updateCarTiming(data) {
     fillPending = false;
     fillReadings();
     fillMaps();
+    fillAccelCharts();
   }
 }
 
 
 //// Filling in missed data ////
 // A page that was just opened, in the background or reconnecting, gets the cars' newest packets and
-// the GPS points it missed from the server. It waits for a timing event, which says which race is
+// the GPS points and acceleration it missed from the server. It waits for a timing event, which says which race is
 // running and where it starts
 let fillPending = true;
 
@@ -102,6 +105,8 @@ async function fillReadings() {
       car.lastPacket = packet;
       showReadings(carId, packet);
       updateGauges(carId, packet);
+      addAccelPoint(carId, packet);
+      drawAccelChart(carId);
       updateMetrics(carId, packet);
       // The race time the packet arrived, not the time now
       car.dataT = raceStartedAt === race.startedAt ? raceSeconds : null;
@@ -124,6 +129,18 @@ async function fillMaps() {
       drawMap(carId);
     } catch (err) {
       console.error("Error filling in the map:", err);
+    }
+  }));
+}
+
+async function fillAccelCharts() {
+  await Promise.all(Object.keys(cars).map(async (carId) => {
+    try {
+      const { points } = await fetchJson(`/api/accel/${carId}`);
+      mergeAccelPoints(carId, points);
+      drawAccelChart(carId);
+    } catch (err) {
+      console.error("Error filling in the acceleration graph:", err);
     }
   }));
 }
@@ -166,6 +183,7 @@ document.addEventListener("DOMContentLoaded", () => {
   buildSpeedTicks();
   buildCurrentLegends();
   drawAllMaps();
+  Object.keys(cars).forEach(drawAccelChart);
 
   document.querySelectorAll("[data-auto-lap]").forEach((toggle) => {
     toggle.addEventListener("change", () => {
@@ -182,7 +200,10 @@ document.addEventListener("DOMContentLoaded", () => {
   Object.keys(cars).forEach(setupAutoLapDragging);
   Object.keys(cars).forEach(setupMapHover);
 
-  window.addEventListener("resize", drawAllMaps);
+  window.addEventListener("resize", () => {
+    drawAllMaps();
+    Object.keys(cars).forEach(drawAccelChart);
+  });
   // A page in the background can be slowed down or frozen by the browser
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") fillPending = true;

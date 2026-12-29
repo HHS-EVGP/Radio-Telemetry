@@ -250,6 +250,7 @@ function applyConfig() {
     rWarning: R_WARNING,
     mapCurrentMin: String(MAP_CURRENT_MIN).replace("-", "−"),
     mapCurrentMax: MAP_CURRENT_MAX,
+    accelMax: ACCEL_MAX,
     peakCurrentOk: PEAK_CURRENT_OK,
     peakCurrentHigh: PEAK_CURRENT_HIGH,
     packetRate: PACKET_RATE,

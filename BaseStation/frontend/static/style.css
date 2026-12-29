@@ -419,6 +419,9 @@
   .h-40 {
     height: calc(var(--spacing) * 40);
   }
+  .h-52 {
+    height: calc(var(--spacing) * 52);
+  }
   .h-56 {
     height: calc(var(--spacing) * 56);
   }
@@ -445,6 +448,9 @@
   }
   .w-32 {
     width: calc(var(--spacing) * 32);
+  }
+  .w-40 {
+    width: calc(var(--spacing) * 40);
   }
   .w-fit {
     width: fit-content;
@@ -489,6 +495,9 @@
   }
   .grid-cols-2 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .grid-cols-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .grid-cols-\[5\.5rem_1fr_3\.5rem\] {
     grid-template-columns: 5.5rem 1fr 3.5rem;
@@ -1087,6 +1096,17 @@
     .\@min-\[23rem\]\:text-4xl {
       font-size: var(--text-4xl);
       line-height: var(--tw-leading, var(--text-4xl--line-height));
+    }
+  }
+  @container (width >= 26rem) {
+    .\@min-\[26rem\]\:w-48 {
+      width: calc(var(--spacing) * 48);
+    }
+    .\@min-\[26rem\]\:flex-row {
+      flex-direction: row;
+    }
+    .\@min-\[26rem\]\:items-center {
+      align-items: center;
     }
   }
   @container (width >= 27rem) {

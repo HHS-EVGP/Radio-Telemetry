@@ -1,5 +1,5 @@
 # Follows the cars' live telemetry. Each gunicorn worker keeps its own copy of the cars' newest packets,
-# battery estimates, and recent GPS points, and loads them from Redis and the database when it starts
+# battery estimates, and recent GPS points and acceleration, and loads them from Redis and the database when it starts
 
 import bisect
 import json
@@ -9,11 +9,12 @@ import sqlite3
 import time
 
 from BaseStation.common import CARS, DB_PATH
-from BaseStation.frontend.database import battery_estimates, gps_points, open_db_readonly
+from BaseStation.frontend.database import acceleration_points, battery_estimates, gps_points, open_db_readonly
 from BaseStation.frontend.state import finite_number, race_elapsed, redis_client
 
 TELEMETRY_FRESHNESS = 5  # Seconds a car's last timestamp is trusted for lap boundaries
 MAP_POINTS = 3000  # GPS points kept per car for auto lapping and for dashboards to fill in their maps
+ACCEL_SECONDS = 120  # Car seconds of acceleration kept per car for dashboards to fill in their graphs
 
 # Battery collapse warning (gave 7-10 minutes warning in both 2026 races). The car estimates
 # restVoltage and resistance from the voltage sag under load, over a rolling window
@@ -37,6 +38,10 @@ latest_packets = {}
 # Recent GPS points per car (in this worker), [x, y, current, speed, car timestamp] in time order.
 # Late packets are filled in where they belong. Loaded from the database when the worker starts
 map_points = {car_id: [] for car_id in CARS}
+
+# Recent acceleration per car (in this worker), [car timestamp, x, y, z] in time order, for the last
+# ACCEL_SECONDS. Kept the same way as map_points, but a GPS fix isn't needed
+accel_points = {car_id: [] for car_id in CARS}
 
 # Latest battery estimate per car (in this worker), from live packets. lowCount is how many
 # estimates in a row were low, counted at most once per LOW_COUNT_INTERVAL. countedAt is the car
@@ -144,6 +149,28 @@ def add_map_point(data):
     return point
 
 
+## Acceleration ##
+def accel_time(point):
+    return point[0]
+
+
+def add_accel_point(data, live):
+    # Add a packet's acceleration to accel_points (late packets too, where they belong)
+    points = accel_points.get(data["id"])
+    timestamp = finite_number(data.get("timestamp"))
+    if points is None or timestamp is None:
+        return
+
+    index = bisect.bisect_left(points, timestamp, key=accel_time)
+    if live:
+        # A live packet is the newest, so anything after it is from before the car's clock was corrected
+        del points[index:]
+    elif index < len(points) and points[index][0] == timestamp:
+        return  # Already have it
+    points.insert(index, [timestamp] + [finite_number(data.get(field)) for field in ("accelX", "accelY", "accelZ")])
+    del points[:bisect.bisect_left(points, points[-1][0] - ACCEL_SECONDS, key=accel_time)]
+
+
 ## Loading when a worker starts ##
 def seed_latest_packets():
     # A worker that starts (or restarts) knows the cars' newest packets, so car_timestamp()
@@ -157,14 +184,14 @@ def seed_latest_packets():
 
 
 def seed_from_database():
-    # A worker that starts (or restarts) picks up the cars' last battery estimates and GPS points
-    # from the database, so the battery warning and the maps carry on where they were
+    # A worker that starts (or restarts) picks up the cars' last battery estimates, GPS points, and
+    # acceleration from the database, so the battery warning, maps, and graphs carry on where they were
     if not os.path.exists(DB_PATH):
         return
     try:
         con = open_db_readonly()
     except sqlite3.Error as e:
-        print("Error opening the database to load the battery estimates and map:", e)
+        print("Error opening the database to load the battery estimates, map, and acceleration:", e)
         return
 
     try:
@@ -175,5 +202,10 @@ def seed_from_database():
                 map_points[car_id] = gps_points(con, car_id, MAP_POINTS)
             except sqlite3.Error as e:
                 print(f"Error loading the battery estimates and map for {car_id}:", e)
+            # Separate, since a database from before these columns existed can still fill in the map
+            try:
+                accel_points[car_id] = acceleration_points(con, car_id, ACCEL_SECONDS)
+            except sqlite3.Error as e:
+                print(f"Error loading the acceleration for {car_id}:", e)
     finally:
         con.close()

@@ -2,7 +2,7 @@
 # follows the telemetry and broadcasts the timing. The work behind them is split into
 #   state.py      the saved race state and auto lap settings, and the errors shared through Redis
 #   database.py   everything read from and written to the SQLite database
-#   telemetry.py  the cars' newest packets, battery estimates, and map points
+#   telemetry.py  the cars' newest packets, battery estimates, map points, and acceleration
 #   race.py       race control and the timing events
 #   autolap.py    marking laps when a car crosses its line
 # Each file only imports from the ones above it in this list
@@ -29,9 +29,9 @@ from BaseStation.frontend.race import RACE_ACTIONS, add_lap, build_timing, chang
 from BaseStation.frontend.state import (STATE_LOCK, current_line_race, load_auto_lap, load_data, load_state,
                                         publish_auto_lap, race_status, receiver_status, redis_client, save_data,
                                         server_error, set_server_error, valid_line)
-from BaseStation.frontend.telemetry import (R_WARNING, VOC_WARNING, add_map_point, load_latest_packet, map_points,
-                                            record_battery, record_latest, save_latest_packet,
-                                            seed_from_database, seed_latest_packets)
+from BaseStation.frontend.telemetry import (R_WARNING, VOC_WARNING, accel_points, add_accel_point, add_map_point,
+                                            load_latest_packet, map_points, record_battery, record_latest,
+                                            save_latest_packet, seed_from_database, seed_latest_packets)
 
 app = Flask(__name__)
 
@@ -257,6 +257,15 @@ def track(car_id):
     return jsonify({"points": points[start:]})
 
 
+@app.route("/api/accel/<car_id>")
+def acceleration(car_id):
+    # This worker's recent acceleration for a car, as [timestamp, x, y, z], so a dashboard can
+    # fill in what its graph missed
+    if car_id not in CARS:
+        return jsonify({"error": "Invalid car"}), 404
+    return jsonify({"points": accel_points[car_id]})
+
+
 @app.route("/api/latest")
 def latest_readings():
     # Each car's newest live packet, for a dashboard that was just opened or missed events.
@@ -314,8 +323,8 @@ def is_leader():
 
 
 def record_telemetry(message, saved):
-    # Every worker follows the telemetry, so each has the cars' latest timestamps and GPS points.
-    # saved is the race state and auto lap settings (load_data)
+    # Every worker follows the telemetry, so each has the cars' latest timestamps, GPS points, and
+    # acceleration. saved is the race state and auto lap settings (load_data)
     try:
         event = json.loads(message["data"])
         if event.get("type") != "telemetry":
@@ -325,6 +334,7 @@ def record_telemetry(message, saved):
         if live:
             record_battery(data)
         save_latest_packet(data, live, saved["race"])
+        add_accel_point(data, live)
         point = add_map_point(data)
     except (ValueError, KeyError, TypeError):
         return

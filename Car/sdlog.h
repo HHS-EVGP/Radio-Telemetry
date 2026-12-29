@@ -45,7 +45,10 @@ String packetToString(const TelemetryPacket &packet)
   s += String(packet.roll) + ",";
   s += String(packet.pitch) + ",";
   s += String(packet.heading) + ",";
-  s += String(packet.altitude);
+  s += String(packet.altitude) + ",";
+  s += String(packet.accelX) + ",";
+  s += String(packet.accelY) + ",";
+  s += String(packet.accelZ);
 
   return s;
 }

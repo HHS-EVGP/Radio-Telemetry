@@ -83,6 +83,111 @@ function updateGauges(carId, data) {
       letter.setAttribute("transform", `rotate(${angle} ${x} ${y})`);
     });
   }
+
+  updateAccelPlot(carId, toNum(data.accelX), toNum(data.accelY));
+}
+
+const ACCEL_PLOT_RADIUS = 46; // Matches the outer circle in dashboard.html
+
+// Move the dot to the car's acceleration seen from above, with forward at the top.
+// Anything past ACCEL_MAX stays on the edge of the plot
+function updateAccelPlot(carId, forward, left) {
+  const dot = document.getElementById(carId + "accelDot");
+  if (!dot) return;
+  const size = Math.hypot(forward, left);
+  if (!Number.isFinite(size)) {
+    dot.setAttribute("visibility", "hidden");
+    return;
+  }
+  const scale = ACCEL_PLOT_RADIUS / Math.max(size, ACCEL_MAX);
+  dot.setAttribute("cx", -left * scale);
+  dot.setAttribute("cy", -forward * scale);
+  dot.setAttribute("visibility", "visible");
+}
+
+// Add a packet to the acceleration graph's history. Late packets fill in where they belong
+function addAccelPoint(carId, data, late = false) {
+  const car = carState(carId);
+  const timestamp = toNum(data.timestamp);
+  if (!Number.isFinite(timestamp)) return;
+
+  // A live packet is the newest, so anything after it is from before the car's clock was corrected
+  if (!late) car.accel = car.accel.filter((point) => point[0] < timestamp);
+  let index = car.accel.length;
+  while (index > 0 && car.accel[index - 1][0] > timestamp) index--;
+  if (index > 0 && car.accel[index - 1][0] === timestamp) return;
+  car.accel.splice(index, 0, [timestamp, toNum(data.accelX), toNum(data.accelY), toNum(data.accelZ)]);
+  trimAccelPoints(car);
+}
+
+// Add the points the page missed (from the server's /api/accel) to the ones it already has
+function mergeAccelPoints(carId, points) {
+  const car = carState(carId);
+  const have = new Set(car.accel.map((point) => point[0]));
+  const missed = points.filter((point) => !have.has(point[0]));
+  car.accel = car.accel.concat(missed).sort((a, b) => a[0] - b[0]);
+  trimAccelPoints(car);
+}
+
+function trimAccelPoints(car) {
+  const since = car.accel.at(-1)?.[0] - ACCEL_HISTORY_SECONDS;
+  while (car.accel[0]?.[0] < since) car.accel.shift();
+}
+
+// SVG path of one value in the history, broken where the value or packets are missing
+function accelPath(points, valueIndex, x, y) {
+  let path = "";
+  let previous = null; // Timestamp of the last point drawn, or null to start a new line
+  for (const point of points) {
+    const value = point[valueIndex];
+    if (!Number.isFinite(value)) {
+      previous = null;
+      continue;
+    }
+    const connected = previous != null && point[0] - previous <= LAP_CHART_GAP;
+    path += `${connected ? "L" : "M"}${x(point[0]).toFixed(1)} ${y(value).toFixed(1)}`;
+    previous = point[0];
+  }
+  return path;
+}
+
+function drawAccelChart(carId) {
+  const svg = document.getElementById(carId + "accelChart");
+  if (!svg || !svg.clientWidth) return;
+  const points = carState(carId).accel;
+  const width = svg.clientWidth;
+  const height = svg.clientHeight;
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+
+  const left = 26;
+  const right = 6;
+  const top = 8;
+  const bottom = 20;
+  const values = points.flatMap((point) => point.slice(1)).filter(Number.isFinite);
+  // Always fits gravity and normal driving, and grows in steps of 5 for anything bigger
+  const min = Math.floor(Math.min(-5, ...values) / 5) * 5;
+  const max = Math.ceil(Math.max(15, ...values) / 5) * 5;
+  const newest = points.at(-1)?.[0] ?? 0;
+  const x = (timestamp) => width - right - (newest - timestamp) / ACCEL_HISTORY_SECONDS * (width - left - right);
+  const y = (value) => top + (max - value) / (max - min) * (height - top - bottom);
+
+  let out = "";
+  const step = max - min > 30 ? 10 : 5;
+  for (let value = Math.ceil(min / step) * step; value <= max; value += step) {
+    const zero = value === 0 ? `class="stroke-slate-400 dark:stroke-slate-500"` : `stroke="var(--chart-grid)"`;
+    out += `<line x1="${left}" x2="${width - right}" y1="${y(value)}" y2="${y(value)}" ${zero} />`;
+    out += `<text x="${left - 5}" y="${y(value)}" text-anchor="end" dominant-baseline="middle" fill="currentColor" font-size="10">${value}</text>`;
+  }
+  for (const [ago, anchor] of [[ACCEL_HISTORY_SECONDS, "start"], [ACCEL_HISTORY_SECONDS / 2, "middle"], [0, "end"]]) {
+    out += `<text x="${x(newest - ago)}" y="${height - 5}" text-anchor="${anchor}" fill="currentColor" font-size="10">${ago ? `-${formatClock(ago)}` : "latest"}</text>`;
+  }
+
+  const line = (valueIndex, color) =>
+    `<path d="${accelPath(points, valueIndex, x, y)}" fill="none" stroke-width="1.5" stroke-linejoin="round" ${color} />`;
+  out += line(3, `class="stroke-emerald-500"`);
+  out += line(2, `class="stroke-amber-500"`);
+  out += line(1, `stroke="var(--car)"`);
+  svg.innerHTML = out;
 }
 
 
