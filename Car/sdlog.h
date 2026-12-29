@@ -31,7 +31,7 @@ String packetToString(const TelemetryPacket &packet)
   s += String(packet.wattHrs) + ",";
   s += String(packet.restVoltage, 3) + ",";
   s += String(packet.resistance, 4) + ",";
-  s += (packet.fix ? "True" : "False") + String(",");
+  s += (packet.fix ? "1" : "0") + String(",");
   s += String(packet.gpsX) + ",";
   s += String(packet.gpsY) + ",";
   s += String(packet.throttle) + ",";
