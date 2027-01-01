@@ -700,13 +700,31 @@ function setupLapMapHover(carId) {
 
 
 //// Speed, current, and pedal charts ////
-// Both charts share the same sides, so the time axis and the hover line line up
+// Both charts share the same sides, so the distance axis and the hover line line up
 const TRACE_LEFT = 40;
 const TRACE_RIGHT = 40;
 
 // Seconds into the lap for each point
 function lapSeconds(lap) {
   return lap.points.timestamp.map((time) => time - lap.startTs);
+}
+
+// Miles into the lap for each point, from the car's total distance. A point missing its distance keeps
+// the one before it, and a drop is the total starting over (the car restarted), like total_change in database.py
+function lapMiles(lap) {
+  let miles = 0;
+  let previous = null;
+  return lap.points.distance.map((total) => {
+    if (Number.isFinite(total)) {
+      if (previous != null) miles += Math.max(0, total - previous);
+      previous = total;
+    }
+    return miles;
+  });
+}
+
+function hasDistance(lap) {
+  return lap.points.distance.some(Number.isFinite);
 }
 
 // A round step for about `count` ticks across `span`
@@ -719,8 +737,8 @@ function niceStep(span, count) {
   return 10 * power;
 }
 
-// SVG path through the values, broken where a value is missing or the time jumps (missing data)
-function tracePath(times, values, x, y) {
+// SVG path through the values by distance, broken where a value is missing or the time jumps (missing data)
+function tracePath(times, miles, values, x, y) {
   let path = "";
   let drawing = false;
   values.forEach((value, index) => {
@@ -729,14 +747,14 @@ function tracePath(times, values, x, y) {
       return;
     }
     const gap = index > 0 && times[index] - times[index - 1] > LAP_CHART_GAP;
-    path += `${drawing && !gap ? "L" : "M"}${x(times[index]).toFixed(1)} ${y(value).toFixed(1)}`;
+    path += `${drawing && !gap ? "L" : "M"}${x(miles[index]).toFixed(1)} ${y(value).toFixed(1)}`;
     drawing = true;
   });
   return path;
 }
 
 // Area under a path for the pedal chart: each run of points closes down to the bottom of the plot
-function areaPath(times, values, x, y, bottomY) {
+function areaPath(times, miles, values, x, y, bottomY) {
   let path = "";
   let run = [];
   const close = () => {
@@ -748,33 +766,34 @@ function areaPath(times, values, x, y, bottomY) {
   values.forEach((value, index) => {
     const gap = index > 0 && times[index] - times[index - 1] > LAP_CHART_GAP;
     if (!Number.isFinite(value) || gap) close();
-    if (Number.isFinite(value)) run.push([x(times[index]).toFixed(1), y(value).toFixed(1)]);
+    if (Number.isFinite(value)) run.push([x(miles[index]).toFixed(1), y(value).toFixed(1)]);
   });
   close();
   return path;
 }
 
-// Time scale for the selected lap (and the compared lap, if it's longer)
-function traceTimeScale(car, lap, width) {
+// Distance scale for the selected lap (and the compared lap, if it's longer)
+function traceScale(car, lap, width) {
   const compare = car.compare ? bestLap(car) : null;
-  let duration = Math.max(lap.seconds, lapSeconds(lap).at(-1) ?? 0);
-  if (compare?.points) duration = Math.max(duration, compare.seconds);
-  duration = Math.max(duration, 1);
+  let length = lapMiles(lap).at(-1);
+  if (compare?.points) length = Math.max(length, lapMiles(compare).at(-1));
+  length = Math.max(length, 0.01);
   const plotW = width - TRACE_LEFT - TRACE_RIGHT;
   return {
-    duration,
-    x: (seconds) => TRACE_LEFT + clamp(seconds / duration, 0, 1) * plotW,
-    toSeconds: (px) => (px - TRACE_LEFT) / plotW * duration,
+    length,
+    x: (miles) => TRACE_LEFT + clamp(miles / length, 0, 1) * plotW,
+    toMiles: (px) => (px - TRACE_LEFT) / plotW * length,
   };
 }
 
-function timeAxis(scale, height, bottom) {
+function distanceAxis(scale, height, bottom) {
   let out = "";
-  const step = niceStep(scale.duration, 8);
-  for (let seconds = 0; seconds <= scale.duration + 0.001; seconds += step) {
-    const x = scale.x(seconds);
+  const step = niceStep(scale.length, 8);
+  const decimals = Math.max(0, -Math.floor(Math.log10(step)));
+  for (let tick = 0; tick * step <= scale.length; tick++) {
+    const x = scale.x(tick * step);
     out += `<line x1="${x}" x2="${x}" y1="${height - bottom}" y2="${height - bottom + 4}" stroke="var(--chart-grid)" />`;
-    out += `<text x="${x}" y="${height - 5}" text-anchor="middle" fill="currentColor" font-size="10">${formatClock(seconds)}</text>`;
+    out += `<text x="${x}" y="${height - 5}" text-anchor="middle" fill="currentColor" font-size="10">${(tick * step).toFixed(decimals)} mi</text>`;
   }
   return out;
 }
@@ -790,16 +809,21 @@ function drawTraceChart(carId) {
     svgMessage(svg, width, height, lap ? "No data saved for this lap" : noLapsMessage(car));
     return;
   }
+  if (!hasDistance(lap)) {
+    svgMessage(svg, width, height, "No distance saved for this lap");
+    return;
+  }
 
   const top = 10;
   const bottom = 22;
   const plotH = height - top - bottom;
   const times = lapSeconds(lap);
+  const miles = lapMiles(lap);
   const { speed, current } = lap.points;
   const compare = car.compare ? bestLap(car) : null;
   const compareSpeeds = compare?.points?.speed ?? [];
 
-  const scale = traceTimeScale(car, lap, width);
+  const scale = traceScale(car, lap, width);
   const speedMax = Math.ceil(Math.max(10, ...speed.filter(Number.isFinite), ...compareSpeeds.filter(Number.isFinite)) / 5) * 5;
   const currentMin = Math.floor(Math.min(0, ...current.filter(Number.isFinite)) / 10) * 10;
   const currentMax = Math.ceil(Math.max(PEAK_CURRENT_HIGH, ...current.filter(Number.isFinite)) / 10) * 10;
@@ -819,17 +843,17 @@ function drawTraceChart(carId) {
   }
   out += `<text x="10" y="${top + plotH / 2}" fill="currentColor" font-size="10" transform="rotate(-90 10 ${top + plotH / 2})" text-anchor="middle">mph</text>`;
   out += `<text x="${width - 6}" y="${top + plotH / 2}" fill="currentColor" font-size="10" text-anchor="middle">A</text>`;
-  out += timeAxis(scale, height, bottom);
+  out += distanceAxis(scale, height, bottom);
 
   if (compare?.points && compare !== lap) {
-    out += `<path d="${tracePath(lapSeconds(compare), compareSpeeds, scale.x, ySpeed)}" fill="none" stroke-width="1.5" stroke-dasharray="5 4" class="stroke-slate-400 dark:stroke-slate-500" />`;
+    out += `<path d="${tracePath(lapSeconds(compare), lapMiles(compare), compareSpeeds, scale.x, ySpeed)}" fill="none" stroke-width="1.5" stroke-dasharray="5 4" class="stroke-slate-400 dark:stroke-slate-500" />`;
   }
-  out += `<path d="${tracePath(times, current, scale.x, yCurrent)}" fill="none" stroke-width="1.5" stroke-linejoin="round" class="stroke-yellow-600" />`;
-  out += `<path d="${tracePath(times, speed, scale.x, ySpeed)}" fill="none" stroke-width="2" stroke-linejoin="round" stroke="var(--car)" />`;
+  out += `<path d="${tracePath(times, miles, current, scale.x, yCurrent)}" fill="none" stroke-width="1.5" stroke-linejoin="round" class="stroke-yellow-600" />`;
+  out += `<path d="${tracePath(times, miles, speed, scale.x, ySpeed)}" fill="none" stroke-width="2" stroke-linejoin="round" stroke="var(--car)" />`;
   out += `<g id="${carId}traceHover" class="pointer-events-none"></g>`;
   svg.innerHTML = out;
 
-  car.trace = { scale, times, ySpeed, yCurrent, top, bottom: height - bottom };
+  car.trace = { scale, times, miles, ySpeed, yCurrent, top, bottom: height - bottom };
 }
 
 function drawPedalChart(carId) {
@@ -838,7 +862,7 @@ function drawPedalChart(carId) {
   const car = lapCar(carId);
   const lap = findLap(car, car.selected);
   const [width, height] = fitSvg(svg);
-  if (!lap?.points) {
+  if (!lap?.points || !hasDistance(lap)) {
     svg.innerHTML = "";
     return;
   }
@@ -847,7 +871,8 @@ function drawPedalChart(carId) {
   const bottom = 20;
   const plotH = height - top - bottom;
   const times = lapSeconds(lap);
-  const scale = traceTimeScale(car, lap, width);
+  const miles = lapMiles(lap);
+  const scale = traceScale(car, lap, width);
   const y = (percent) => top + plotH - clamp(percent, 0, 100) / 100 * plotH;
   const throttle = lap.points.throttle.map((value) => toNum(value) / PEDAL_SCALE);
   const brake = lap.points.brake.map((value) => toNum(value) / PEDAL_SCALE);
@@ -857,9 +882,9 @@ function drawPedalChart(carId) {
     out += `<line x1="${TRACE_LEFT}" x2="${width - TRACE_RIGHT}" y1="${y(percent)}" y2="${y(percent)}" stroke="var(--chart-grid)" />`;
     out += `<text x="${TRACE_LEFT - 5}" y="${y(percent)}" text-anchor="end" dominant-baseline="middle" fill="currentColor" font-size="10">${percent}</text>`;
   }
-  out += timeAxis(scale, height, bottom);
-  out += `<path d="${areaPath(times, throttle, scale.x, y, y(0))}" stroke-width="1" class="fill-emerald-500/30 stroke-emerald-500" />`;
-  out += `<path d="${areaPath(times, brake, scale.x, y, y(0))}" stroke-width="1" class="fill-red-500/40 stroke-red-500" />`;
+  out += distanceAxis(scale, height, bottom);
+  out += `<path d="${areaPath(times, miles, throttle, scale.x, y, y(0))}" stroke-width="1" class="fill-emerald-500/30 stroke-emerald-500" />`;
+  out += `<path d="${areaPath(times, miles, brake, scale.x, y, y(0))}" stroke-width="1" class="fill-red-500/40 stroke-red-500" />`;
   out += `<g id="${carId}pedalHover" class="pointer-events-none"></g>`;
   svg.innerHTML = out;
 }
@@ -874,16 +899,16 @@ function setLapHover(carId, index) {
   drawLapMap(carId);
 }
 
-// Index of the point nearest a time (seconds into the lap). times is in order
-function nearestIndex(times, seconds) {
+// Index of the point nearest a distance (miles into the lap). miles is in order
+function nearestIndex(miles, target) {
   let low = 0;
-  let high = times.length - 1;
+  let high = miles.length - 1;
   while (low < high) {
     const mid = (low + high) >> 1; // Halfway, rounded down
-    if (times[mid] < seconds) low = mid + 1;
+    if (miles[mid] < target) low = mid + 1;
     else high = mid;
   }
-  if (low > 0 && Math.abs(times[low - 1] - seconds) < Math.abs(times[low] - seconds)) return low - 1;
+  if (low > 0 && Math.abs(miles[low - 1] - target) < Math.abs(miles[low] - target)) return low - 1;
   return low;
 }
 
@@ -901,8 +926,8 @@ function drawLapHover(carId) {
   if (tip) tip.hidden = !show;
   if (!show) return;
 
-  const { scale, times, ySpeed, yCurrent, top, bottom } = car.trace;
-  const x = scale.x(times[index]);
+  const { scale, times, miles, ySpeed, yCurrent, top, bottom } = car.trace;
+  const x = scale.x(miles[index]);
   const speed = toNum(lap.points.speed[index]);
   const current = toNum(lap.points.current[index]);
   const voltage = toNum(lap.points.voltage[index]);
@@ -922,7 +947,7 @@ function drawLapHover(carId) {
 
   if (!tip) return;
   const power = voltage * current;
-  tip.innerHTML = `<div class="font-semibold">${formatLapTime(times[index])}</div>` +
+  tip.innerHTML = `<div class="font-semibold">${formatLapTime(times[index])} <span class="font-normal text-muted">${miles[index].toFixed(3)} mi</span></div>` +
     `<div><span style="color: var(--car)">●</span> <b>${fixed(speed, 1)}</b><span class="unit">mph</span></div>` +
     `<div><span class="text-yellow-600">●</span> <b>${fixed(current, 1)}</b><span class="unit">A</span> <b>${fixed(power, 0)}</b><span class="unit">W</span></div>` +
     `<div class="text-muted">Throttle <b class="text-good">${fixed(throttle, 0)}%</b> Brake <b class="text-bad">${fixed(brake, 0)}%</b></div>`;
@@ -941,9 +966,9 @@ function setupChartHover(carId) {
     const hover = (event) => {
       if (!car.trace) return;
       const rect = svg.getBoundingClientRect();
-      const seconds = car.trace.scale.toSeconds(event.clientX - rect.left);
-      const inside = seconds >= 0 && seconds <= car.trace.scale.duration;
-      setLapHover(carId, inside ? nearestIndex(car.trace.times, seconds) : null);
+      const miles = car.trace.scale.toMiles(event.clientX - rect.left);
+      const inside = miles >= 0 && miles <= car.trace.scale.length;
+      setLapHover(carId, inside ? nearestIndex(car.trace.miles, miles) : null);
     };
     svg.addEventListener("pointermove", hover);
     svg.addEventListener("pointerdown", hover);

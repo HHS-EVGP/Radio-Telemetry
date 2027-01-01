@@ -96,7 +96,7 @@
         <p class="text-xs text-muted">The white dot is where the lap starts. Hover the map or the charts to see a point in both.</p>
       </div>
 
-      <!-- Speed, current, and pedals over the lap -->
+      <!-- Speed, current, and pedals by distance into the lap -->
       <div class="min-w-0 lg:col-span-3 lg:flex lg:flex-col">
         <div class="legend">
           <span class="legend-item"><span class="h-0.5 w-4 bg-(--car)"></span><span><b>Speed</b> (mph, left axis)</span></span>
@@ -107,14 +107,14 @@
           </label>
         </div>
         <div class="relative h-60 lg:h-auto lg:min-h-60 lg:flex-1">
-          <svg id="{{ car_id }}traceChart" class="absolute inset-0 size-full touch-pan-y text-muted" role="img" aria-label="Speed and current over the lap"></svg>
+          <svg id="{{ car_id }}traceChart" class="absolute inset-0 size-full touch-pan-y text-muted" role="img" aria-label="Speed and current by distance into the lap"></svg>
           <div id="{{ car_id }}traceTip" class="map-tip" hidden></div>
         </div>
         <div class="legend mt-3">
           <span class="legend-item"><span class="h-3 w-4 rounded-sm bg-emerald-500/40 ring-1 ring-emerald-500"></span><span><b>Throttle</b> %</span></span>
           <span class="legend-item"><span class="h-3 w-4 rounded-sm bg-red-500/40 ring-1 ring-red-500"></span><span><b>Brake</b> %</span></span>
         </div>
-        <svg id="{{ car_id }}pedalChart" class="h-24 w-full touch-pan-y text-muted" role="img" aria-label="Throttle and brake over the lap"></svg>
+        <svg id="{{ car_id }}pedalChart" class="h-24 w-full touch-pan-y text-muted" role="img" aria-label="Throttle and brake by distance into the lap"></svg>
       </div>
     </div>
 
