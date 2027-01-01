@@ -8,7 +8,7 @@ import redis
 import serial
 import serial.tools.list_ports
 
-from common import CARS, DB_PATH, REDIS_URL, RECEIVER_STATUS_KEY
+from common import CARS, DB_PATH, REDIS_URL, RECEIVER_STATUS_KEY, SSE_CHANNEL
 
 # Telemetry fields stored in the database, in column order (after timestamp)
 # These names match the packet fields in the car firmware and the JSON from the receiver
@@ -197,8 +197,8 @@ def insert_data(table, data, con):
 
 ## Dashboard ##
 def publish_telemetry(data):
-    # flask-sse is listening on the channel "sse", "type" is the SSE event name
-    redis_client.publish("sse", json.dumps({
+    # "type" is the SSE event name
+    redis_client.publish(SSE_CHANNEL, json.dumps({
         "type": "telemetry",
         "data": data
     }))

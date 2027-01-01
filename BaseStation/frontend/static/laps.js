@@ -87,14 +87,15 @@ function percentile(values, fraction) {
 }
 
 // A lap's numbers from its points (columns of values in time order, or null before they load).
-// lap is {number, startTs, endTs, startT, seconds, complete, count, startWh, wh, miles, avgVoltage} from the
-// server, which works out the energy and distance the same way for the dashboard
+// lap is {number, startTs, endTs, startT, seconds, complete, count, startWh, wh, miles, avgVoltage, whAllowed, vsFit}
+// from the server, which works out the energy, distance, and strategy numbers the same way for the dashboard.
+// vsFit is the percent of the power the historical data fit expects
 function lapSummary(lap, points) {
   const times = points?.timestamp ?? [];
   const summary = { ...lap, points: times.length ? points : null };
   if (!times.length) return summary;
 
-  const { startWh, wh, miles } = lap;
+  const { wh, miles } = lap;
   const hours = lap.seconds / 3600;
 
   // Times are weighted by the time to the next point, so missing packets don't skew the percents
@@ -150,16 +151,10 @@ function lapSummary(lap, points) {
   let avgSpeed = speedTime > 0 ? speedSum / speedTime : null;
   if (miles > 0 && hours > 0) avgSpeed = miles / hours;
   const power = wh != null && hours > 0 ? wh / hours : null;
-  const expected = avgSpeed > 0 ? modelPower(avgSpeed) : NaN;
-  const allowed = allowedPower(startWh, lap.startT);
   const percentOfLap = (seconds) => pedalTime > 0 ? seconds / pedalTime * 100 : null;
 
   return Object.assign(summary, {
-    wh,
-    miles,
-    whAllowed: allowed != null ? allowed * lap.seconds / 3600 : null,
     whPerMile: wh != null && miles > 0.01 ? wh / miles : null,
-    vsFit: power > 0 && expected > 0 ? power / expected * 100 : null, // Percent of the clean lap fit's power
     avgSpeed,
     maxSpeed,
     power,
@@ -176,11 +171,11 @@ function lapSummary(lap, points) {
   });
 }
 
-// GPS points of the whole race for the map outline, thinned out to about TRACK_POINTS.
+// GPS points of the whole race for the map outline, thinned out to about MAP_POINTS.
 // gap is the time between kept points that breaks the line (missing data)
 function raceOutline(laps) {
   const all = laps.flatMap((lap) => lapMapPoints(lap));
-  const step = Math.ceil(all.length / TRACK_POINTS) || 1;
+  const step = Math.ceil(all.length / MAP_POINTS) || 1;
   return { points: all.filter((point, index) => index % step === 0), gap: LAP_CHART_GAP * step };
 }
 

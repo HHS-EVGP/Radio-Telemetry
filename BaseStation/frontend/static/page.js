@@ -14,18 +14,12 @@ let lastEventAt = 0; // performance.now() of the last event from the server
 
 
 //// Race clock ////
-// Race time comes from the timing server-sent events and is advanced locally between them
-// startedAt is managed by the page scripts, so each can tell when a new race starts
-const race = { status: "Not Started", seconds: null, startedAt: null, receivedAt: 0 };
+// The race status and time (in seconds) come from the timing server-sent events
+// startedAt is managed by the page script (laps.js), so it can tell when a new race starts
+const race = { status: "Not Started", seconds: null, startedAt: null };
 
 function raceActive() {
   return race.status === "Running" || race.status === "Paused";
-}
-
-function raceSecondsNow() {
-  if (race.seconds == null) return null;
-  if (race.status !== "Running") return race.seconds; // If we're paused
-  return race.seconds + (performance.now() - race.receivedAt) / 1000;
 }
 
 
@@ -101,10 +95,9 @@ function updateRaceHeader(data) {
 
   race.status = data.status;
   race.seconds = data.raceSeconds ?? null;
-  race.receivedAt = performance.now();
 
   setPill("raceStatus", data.status, STATUS_TONES[data.status] ?? "gray");
-  setText("raceTime", data.raceTime ?? "0:00.0");
+  setText("raceTime", formatLapTime(race.seconds ?? 0));
   setText("raceRemaining", formatClock(RACE_SECONDS - (race.seconds ?? 0)));
   setWidth("raceProgress", (race.seconds ?? 0) / RACE_SECONDS * 100);
 
@@ -194,8 +187,8 @@ async function authenticate(code) {
 }
 
 // Send a timing command to the server. Every client gets the result through SSE
-// Returns true if the command succeeded. quiet skips the alert when the server rejects the command
-async function sendCommand(url, quiet = false) {
+// Returns true if the command succeeded
+async function sendCommand(url) {
   try {
     const response = await fetch(url, { method: "POST" });
     // Server errors (500) return HTML instead of JSON, so the .catch wraps it in a json
@@ -205,8 +198,7 @@ async function sendCommand(url, quiet = false) {
       return false;
     }
     if (!response.ok) {
-      if (quiet) console.warn(data.error ?? "Command failed");
-      else alert(data.error ?? "Command failed");
+      alert(data.error ?? "Command failed");
       return false;
     }
     updateTiming(data);
@@ -240,7 +232,7 @@ async function fetchJson(url) {
 
 
 //// Page setup ////
-// Fill in the page text and marks that come from config.js
+// Fill in the page text and marks that come from config.js and the shared settings
 function applyConfig() {
   const text = {
     raceLength: formatClock(RACE_SECONDS),
@@ -259,7 +251,7 @@ function applyConfig() {
     brakeOn: BRAKE_ON,
     currentOn: CURRENT_ON,
     gapSeconds: GAP_SECONDS,
-    fieldHistorySeconds: FIELD_HISTORY_SECONDS,
+    recentSeconds: RECENT_SECONDS,
     rateHistorySeconds: RATE_HISTORY_SECONDS,
   };
   document.querySelectorAll("[data-config]").forEach((elem) => {

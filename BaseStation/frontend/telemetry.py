@@ -8,19 +8,15 @@ import redis
 import sqlite3
 import time
 
-from BaseStation.common import CARS, DB_PATH
+from BaseStation.common import ACCEL_SECONDS, CARS, DB_PATH, MAP_POINTS, R_WARNING, VOC_WARNING
 from BaseStation.frontend.database import acceleration_points, battery_estimates, gps_points, open_db_readonly
 from BaseStation.frontend.state import finite_number, race_elapsed, redis_client
 
 TELEMETRY_FRESHNESS = 5  # Seconds a car's last timestamp is trusted for lap boundaries
-MAP_POINTS = 3000  # GPS points kept per car for auto lapping and for dashboards to fill in their maps
-ACCEL_SECONDS = 120  # Car seconds of acceleration kept per car for dashboards to fill in their graphs
 
-# Battery collapse warning (gave 7-10 minutes warning in both 2026 races). The car estimates
-# restVoltage and resistance from the voltage sag under load, over a rolling window
-VOC_WARNING = 47.5  # Volts, estimated open circuit voltage
-R_WARNING = 0.14  # Ohms, estimated pack + wiring resistance
+# The battery warning's thresholds (VOC_WARNING and R_WARNING) are in common.py
 LOW_COUNT_INTERVAL = 25  # Seconds between low estimates that count, so a brief dip isn't a warning
+LOW_COUNT_WARNING = 2  # Low estimates in a row that give the warning, fewer is "watch"
 
 # Each car's newest live packet, in Redis so a dashboard opened while a car is quiet shows
 # the same readings as the ones already open (/api/latest)
@@ -32,7 +28,7 @@ latest_telemetry = {}
 
 # What this worker last saved to LATEST_PACKET_KEY per car: {"packet", "received": server time the
 # packet arrived, "heard": server time any packet arrived (late ones too), "raceStartedAt",
-# "raceSeconds": race time the packet arrived}
+# "raceSeconds": race time the packet arrived, "wattHrs": the last energy total that came through}
 latest_packets = {}
 
 # Recent GPS points per car (in this worker), [x, y, current, speed, car timestamp] in time order.
@@ -81,10 +77,14 @@ def save_latest_packet(data, live, state):
     now = time.time()
     car_id = data["id"]
     if live:
+        watt_hrs = finite_number(data.get("wattHrs"))
+        if watt_hrs is None:
+            watt_hrs = latest_packets.get(car_id, {}).get("wattHrs")
         latest_packets[car_id] = {
             "packet": data, "received": now,
             "raceStartedAt": state["started_at"] if state else None,
             "raceSeconds": race_elapsed(state, now) if state else None,
+            "wattHrs": watt_hrs,
         }
     latest = latest_packets.get(car_id)
     if latest is None:
@@ -121,6 +121,16 @@ def record_battery(data):
     timestamp = finite_number(data.get("timestamp"))
     if data["id"] in battery and None not in (voc, r, timestamp):
         update_battery(data["id"], voc, r, timestamp)
+
+
+def battery_status(car_id):
+    # "warning", "watch", or "healthy", or None before the car's first estimate
+    batt = battery[car_id]
+    if batt["voc"] is None:
+        return None
+    if batt["lowCount"] >= LOW_COUNT_WARNING:
+        return "warning"
+    return "watch" if batt["lowCount"] else "healthy"
 
 
 ## Map points ##

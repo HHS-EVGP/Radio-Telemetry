@@ -6,13 +6,12 @@ import os
 import sqlite3
 import time
 
-from BaseStation.common import CARS, DB_PATH
+from BaseStation.common import CARS, DB_PATH, RECENT_SECONDS
 from BaseStation.frontend.state import finite_number, race_elapsed, set_server_error
 
 LAP_LENGTH_LAPS = 5  # Recent complete laps used to measure the lap length for the dashboard's target lap time
 LAP_METRICS_REFRESH = 2  # Seconds the dashboard's lap metrics are reused before reading the database again (late packets can fill laps in)
 BATTERY_SEED_ROWS = 5000  # Newest database rows searched for the last battery estimates when a worker starts
-DB_RECENT_SECONDS = 60  # Car seconds of rows counted as recent on the diagnostics page
 
 # Columns sent to the laps page for each point, and the decimals they're rounded to (None to leave as is)
 LAP_POINT_FIELDS = {
@@ -272,7 +271,7 @@ def database_health():
                 recent = 0
                 if newest is not None:
                     recent = con.execute(f"SELECT COUNT(*) FROM {car_id} WHERE timestamp > ?",
-                                         [newest - DB_RECENT_SECONDS]).fetchone()[0]
+                                         [newest - RECENT_SECONDS]).fetchone()[0]
                 health["cars"][car_id] = {"rows": rows, "newest": newest, "recent": recent, "error": None}
             except sqlite3.Error as e:
                 health["cars"][car_id] = {"rows": None, "newest": None, "recent": None, "error": str(e)}

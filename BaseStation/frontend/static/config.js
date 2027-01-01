@@ -1,15 +1,10 @@
-// Race strategy settings, from the 2025-26 race data analysis
-const RACE_SECONDS = 3600;
-const BUDGET_WH = 590; // Both 2026 races had the battery voltage collapse at about 590 Wh / 13 Ah
-const BUDGET_AH = 13;
-const WH_PER_MILE_SLOPE = 1.87; // Clean laps: Wh per mile = 1.87 * mph - 1.6
-const WH_PER_MILE_INTERCEPT = -1.6;
-const MIN_PROJECTION_SECONDS = 30; // Period to not give projections because they are too noisy
+// base.html defines the settings shared with the Python code (PAGE_SETTINGS in BaseStation/common.py): PACKET_RATE,
+// RACE_SECONDS, BUDGET_WH, BUDGET_AH, VOC_WARNING, R_WARNING, MAP_POINTS, ACCEL_SECONDS, and RECENT_SECONDS
+
+// Strategy colors. The strategy numbers come from the server (strategy.py)
 const ON_PACE_MPH = 0.5; // Speed difference from the target that still counts as on pace
 const FAR_OVER_PACE_MPH = 2; // Going this much faster than the target turns the pace advice red
 const OVER_BUDGET_PERCENT = 105; // Percent of the energy budget or allowed power that shows red (over 100 is amber)
-
-// The battery warning (VOC_WARNING, R_WARNING) is decided by the server (telemetry.py), and base.html defines them for the page text
 
 // Display ranges
 const SPEED_MAX = 35; // mph, end of the speedometer
@@ -22,7 +17,6 @@ const WARM_TEMP = 40;
 // Unplugged thermistors may float, which the car catches, but it is good to be safe on this side too
 const DISCONNECTED_TEMP = -10;
 const ACCEL_MAX = 15; // m/s², edge of the acceleration plot
-const ACCEL_HISTORY_SECONDS = 120; // Seconds shown in the acceleration graph (the server keeps the same time, ACCEL_SECONDS in telemetry.py)
 const PEAK_CURRENT_OK = 30; // A, lap peak currents (98th percentile) above these are harsh on the battery
 const PEAK_CURRENT_HIGH = 40;
 const MAP_CURRENT_MAX = 40; // A, red end of the map colors
@@ -32,11 +26,9 @@ const CURRENT_ON = 5; // A drawn while braking that counts as "braking under pow
 const STALE_SECONDS = 3; // Seconds without a packet before a car shows as stale
 const OFFLINE_SECONDS = 30;
 const STREAM_TIMEOUT_SECONDS = 5; // Seconds without any event from the server before reconnecting
-const TRACK_POINTS = 3000; // GPS points kept for the map outline (the server keeps the same number, MAP_POINTS in telemetry.py)
 const TRAIL_POINTS = 150; // GPS points shown on the live map when no race is running
 
 // Lap analysis page (/laps)
-const PACKET_RATE = 5; // Packets per second the car sends (one per GPS update), for the data received percents
 const LAPS_REFRESH_SECONDS = 10; // How often the laps are reloaded while the race is running
 const FULL_THROTTLE = 95; // Percent of throttle that counts as full throttle
 const COAST_PEDAL = 5; // Throttle percent below which the car is coasting (when the brake isn't on, see BRAKE_ON)
@@ -45,7 +37,6 @@ const DATA_LOW_PERCENT = 90; // Percent of a lap's packets in the database below
 
 // Diagnostics page (/diagnostic)
 const RATE_HISTORY_SECONDS = 120; // Seconds shown in the packets per second chart
-const FIELD_HISTORY_SECONDS = 60; // Seconds of each field's values kept for its valid percent and sparkline
 const GAP_SECONDS = 1; // Car seconds between live packets that count as a gap in the link
 const GAP_LIST_LENGTH = 8; // Recent gaps listed for each car
 const DIAGNOSTIC_POLL_SECONDS = 3; // How often the database and receiver health is checked
@@ -136,7 +127,7 @@ function formatClock(seconds) {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
 }
 
-// Same m:ss.t format as the server's lap times
+// Race and lap times, as m:ss.t
 function formatLapTime(seconds) {
   if (!Number.isFinite(seconds)) return "—";
   const tenths = Math.floor(Math.max(0, seconds) * 10);

@@ -3,13 +3,12 @@ import time
 import math
 import random
 
-from common import CARS
+from common import CARS, PACKET_RATE, WH_PER_MILE_INTERCEPT, WH_PER_MILE_SLOPE
 from station import open_database, publish_telemetry, refresh_receiver_status, save_packet
 
 # This file Sends fake but plausible telemetry for each car driving laps of an oval track
 
 SAVE = False # Whether or not to save data to a database to test database functions
-RATE = 5  # Packets per second per car, like the real cars
 LAP_LENGTH = 900  # Meters
 TRACK_WIDTH = 50  # Half the size of the oval, in meters
 TRACK_HEIGHT = 20
@@ -46,8 +45,8 @@ def step(car_id, car, dt):
     used = car["ampHrs"]
     resistance = 0.1 + max(0.0, used - 11) * 0.03
     rest_voltage = 51 - 0.25 * used - max(0.0, used - 12.5) * 4
-    # Power from the clean lap fit used by the dashboard: Wh per mile = 1.87 * mph - 1.6
-    power = (1.87 * speed - 1.6) * speed
+    # Power from the historical data fit used for the strategy (common.py)
+    power = (WH_PER_MILE_SLOPE * speed + WH_PER_MILE_INTERCEPT) * speed
     current = power / rest_voltage
     voltage = rest_voltage - resistance * current
     car["ampHrs"] += current * dt / 3600
@@ -105,14 +104,14 @@ def main():
         # Report a healthy receiver, so the dashboard doesn't warn that station.py isn't running
         refresh_receiver_status()
         for car_id, car in cars.items():
-            data = step(car_id, car, 1 / RATE)
+            data = step(car_id, car, 1 / PACKET_RATE)
             if SAVE:
                 try:
                     save_packet(car_id, data)
                 except sqlite3.Error as e:
                     print("Error saving packet:", e)
             publish_telemetry(data)
-        time.sleep(1 / RATE)
+        time.sleep(1 / PACKET_RATE)
 
 
 if __name__ == "__main__":

@@ -1,3 +1,34 @@
+//// Per car state ////
+// The laps, strategy numbers, and battery warning are worked out by the server (race.py, strategy.py) and
+// come in the timing events, so every dashboard shows the same numbers
+const cars = {};
+
+function newCarState() {
+  return {
+    lastPacket: null, // The newest live packet, the one on display
+    lastReceived: null, // Last time we got a packet
+    // [x, y, current, speed, timestamp] GPS points in time order: the server's recent points
+    // (/api/track) and the ones this page received since
+    points: [],
+    accel: [], // [timestamp, x, y, z] acceleration in time order, for the last ACCEL_SECONDS
+    // From the timing events
+    lapCount: null,
+    startTs: null, // Car timestamp where the race started
+    lapStartTs: null, // Car timestamp where the lap in progress started
+    mapHover: null, // The map point under the pointer, shown in the map tooltip
+    mapView: null, // How the map fits GPS meters to canvas pixels, from drawMap
+    mapDrag: null, // The auto lap line drag in progress
+    // The auto lap settings from the server (which marks the laps). line is two [x, y] GPS points
+    autoLap: { enabled: false, line: null },
+  };
+}
+
+function carState(carId) {
+  cars[carId] ??= newCarState(); // a ??= b is a shorthand for a = a ?? b
+  return cars[carId];
+}
+
+
 //// Telemetry ////
 // Function to update the page when new data comes
 function updateDashboard(data, carId) {
@@ -17,8 +48,7 @@ function updateDashboard(data, carId) {
 
   addAccelPoint(carId, data, late);
   drawAccelChart(carId);
-  updateMetrics(carId, data, late);
-  renderMetrics(carId);
+  addPacketPoint(carId, data);
   updateLiveStatus();
   drawMap(carId);
 }
@@ -49,20 +79,103 @@ function updateLiveStatus() {
 }
 
 
-//// Timing ////
-function updateCarTiming(data) {
-  // A different race started (or the page just opened), so the race time of the newest data is unknown
-  if ((data.raceStartedAt ?? null) !== race.startedAt) {
-    race.startedAt = data.raceStartedAt ?? null;
-    Object.values(cars).forEach((car) => { car.dataT = null; });
-  }
+//// Strategy ////
+// Pill and text for each battery status from the server (battery_status in telemetry.py). short is for the pit board
+const BATTERY_STATUSES = {
+  warning: { text: "Collapse warning", short: "Battery low", tone: "red" },
+  watch: { text: "Watch", short: "Battery watch", tone: "amber" },
+  healthy: { text: "Healthy", short: "Battery OK", tone: "green" },
+};
+const BATTERY_UNKNOWN = { text: "Estimating…", short: "Battery —", tone: "gray" };
 
+function budgetTone(percent) {
+  return levelTone(percent, 100, OVER_BUDGET_PERCENT);
+}
+
+// Pace advice pill text and tone. strategy is null with no race running or no data from the car yet
+function paceAdvice(strategy, lapCount) {
+  if (!strategy) return ["Waiting for race", "gray"];
+  if (!lapCount) return ["Waiting for first lap", "gray"];
+  const diff = strategy.overTarget; // How much faster the last lap was than the target speed, in mph
+  if (diff == null) return ["Measuring pace…", "gray"];
+
+  if (Math.abs(diff) < ON_PACE_MPH) return ["On pace", "green"];
+  if (diff > 0) return [`Ease off ${diff.toFixed(1)} mph`, diff > FAR_OVER_PACE_MPH ? "red" : "amber"];
+  return [`Room to push ${(-diff).toFixed(1)} mph`, "green"];
+}
+
+// Show a car's strategy numbers and battery warning from a timing event
+function renderStrategy(carId, timing) {
+  const strategy = timing.strategy ?? {}; // Every number is missing with no strategy, so they show as dashes
+
+  // Projections of energy and amp hours to the end of the race
+  const whPercent = strategy.projectedWhPercent;
+  const whTone = whPercent != null ? budgetTone(whPercent) : null;
+  setNum(carId + "projWh", strategy.projectedWh, 0);
+  setNum(carId + "projWhPct", whPercent, 0);
+  setWidth(carId + "projWhBar", whPercent / PROJECTION_MAX * 100);
+  setTone(document.getElementById(carId + "projWhBar"), BG_TONES, whTone ?? "green");
+  setTone(document.getElementById(carId + "projWhPct"), TEXT_TONES, whTone);
+
+  const ahPercent = strategy.projectedAhPercent;
+  setNum(carId + "estEndAmpHrs", strategy.projectedAh, 2);
+  setWidth(carId + "projAhBar", ahPercent / PROJECTION_MAX * 100);
+  setTone(document.getElementById(carId + "projAhBar"), BG_TONES, budgetTone(ahPercent));
+
+  // Last lap's power vs. what the budget allows
+  const { lastLapPower, allowedPower } = strategy;
+  setNum(carId + "powerLastLap", lastLapPower, 0);
+  setNum(carId + "powerAllowed", allowedPower, 0);
+  setWidth(carId + "powerBar", lastLapPower / POWER_MAX * 100);
+  const powerMark = document.getElementById(carId + "powerMark");
+  if (powerMark) {
+    powerMark.style.left = toPercent(allowedPower / POWER_MAX * 100) + "%";
+    powerMark.hidden = allowedPower == null;
+  }
+  const overPower = lastLapPower != null && allowedPower != null && lastLapPower > allowedPower * OVER_BUDGET_PERCENT / 100;
+  setTone(document.getElementById(carId + "powerBar"), BG_TONES, overPower ? "red" : "green");
+
+  // Update the speed target
+  setNum(carId + "targetSpeed", strategy.targetSpeed, 1);
+  setText(carId + "targetLapTime", formatLapTime(strategy.targetLapSeconds));
+  setNum(carId + "targetSpeedGauge", strategy.targetSpeed, 1);
+  setNum(carId + "lastLapSpeed", strategy.lastLapSpeed, 1);
+  updateSpeedTarget(carId, strategy.targetSpeed); // Update the visual
+
+  const [adviceText, adviceTone] = paceAdvice(timing.strategy, timing.laps);
+  setPill(carId + "paceAdvice", adviceText, adviceTone);
+
+  setNum(carId + "lastLapVoltage", timing.lastLapVoltage, 2);
+
+  // Update the battery warning on the page
+  const status = BATTERY_STATUSES[timing.battery] ?? BATTERY_UNKNOWN;
+  setText(carId + "battStatus", status.text);
+  setTone(document.getElementById(carId + "battStatus"), TEXT_TONES, status.tone);
+  setPill(carId + "pitBattery", status.short, status.tone);
+}
+
+
+//// Timing ////
+// Take a car's laps from a timing event. Returns true if the lap in progress (or the race)
+// starts somewhere else, so the map needs drawing again
+function applyCarTiming(carId, timing) {
+  const car = carState(carId);
+  const startTs = timing.startTs ?? null;
+  const lapStartTs = timing.lapStartTs ?? null;
+  const lapMoved = startTs !== car.startTs || lapStartTs !== car.lapStartTs;
+  car.lapCount = timing.laps ?? null;
+  car.startTs = startTs;
+  car.lapStartTs = lapStartTs;
+  return lapMoved;
+}
+
+function updateCarTiming(data) {
   for (const [carId, timing] of Object.entries(data.cars ?? {})) {
     setText(carId + "laps", timing.laps);
-    setText(carId + "lapTime", timing.lapTime);
-    setText(carId + "lastLapTime", timing.lastLapTime);
-    setText(carId + "paceLastLap", timing.lastLapTime);
-    setText(carId + "fastestLapTime", timing.fastestLapTime);
+    setText(carId + "lapTime", formatLapTime(timing.lapSeconds));
+    setText(carId + "lastLapTime", formatLapTime(timing.lastLapSeconds));
+    setText(carId + "paceLastLap", formatLapTime(timing.lastLapSeconds));
+    setText(carId + "fastestLapTime", formatLapTime(timing.fastestLapSeconds));
 
     const car = carState(carId);
     const lapsBefore = car.lapCount;
@@ -73,7 +186,7 @@ function updateCarTiming(data) {
       flashLapButton(carId);
     }
     if (lapMoved) drawMap(carId);
-    renderMetrics(carId);
+    renderStrategy(carId, timing);
   }
 
   if (fillPending) {
@@ -96,7 +209,7 @@ async function fillReadings() {
   const before = Object.fromEntries(Object.entries(cars).map(([carId, car]) => [carId, car.lastPacket]));
   try {
     const latest = await fetchJson("/api/latest");
-    for (const [carId, { packet, age, raceStartedAt, raceSeconds }] of Object.entries(latest)) {
+    for (const [carId, { packet, age }] of Object.entries(latest)) {
       const car = carState(carId);
       // Keep a live packet that arrived during the request
       if (car.lastPacket !== (before[carId] ?? null)) continue;
@@ -107,10 +220,7 @@ async function fillReadings() {
       updateGauges(carId, packet);
       addAccelPoint(carId, packet);
       drawAccelChart(carId);
-      updateMetrics(carId, packet);
-      // The race time the packet arrived, not the time now
-      car.dataT = raceStartedAt === race.startedAt ? raceSeconds : null;
-      renderMetrics(carId);
+      addPacketPoint(carId, packet);
       drawMap(carId);
     }
     updateLiveStatus();
@@ -152,6 +262,85 @@ async function changeLap(carId, delta) {
   return sendCommand(`/laps/${carId}/${delta}`);
 }
 
+
+//// Auto lap settings ////
+// When true, every car's auto lap line is kept at the same spot on the track
+let autoLapSync = false;
+// The auto lap controls and lines only show on a page with the race controls unlocked
+let autoLapAuthed = false;
+// The last settings from the server, to go back to when a change can't be saved
+let autoLapSaved = null;
+// Stops drawMap from placing (and saving) a new line again right after a save failed
+let autoLapSaveFailed = false;
+
+// Show one car's auto lap line on every other car while it's placed or dragged. The server copies the saved line
+function syncAutoLapLines(carId) {
+  const { line } = carState(carId).autoLap;
+  for (const car of Object.values(cars)) {
+    car.autoLap.line = line.map((end) => [...end]);
+  }
+}
+
+// The server marks the auto laps (so they're counted even with no dashboard open), and keeps the
+// settings for every dashboard. It also clears a line from an earlier race when a new race starts
+function applyAutoLap(settings) {
+  autoLapSaved = settings;
+  autoLapSaveFailed = false;
+  showAutoLap(settings);
+}
+
+function showAutoLap(settings) {
+  autoLapSync = settings?.sync === true;
+  for (const [carId, car] of Object.entries(cars)) {
+    if (car.mapDrag) continue; // Don't move the line out from under a drag, the drag sends its own
+    const saved = settings?.cars?.[carId];
+    car.autoLap.line = saved?.line?.map((end) => [...end]) ?? null; // Copied, since a drag changes it
+    car.autoLap.enabled = autoLapAuthed && saved?.enabled === true;
+  }
+  setAutoLapSync(autoLapSync);
+  Object.entries(cars).forEach(([carId, car]) => setAutoLap(carId, car.autoLap.enabled));
+}
+
+async function loadAutoLap() {
+  try {
+    applyAutoLap(await fetchJson("/api/autolap"));
+  } catch (err) {
+    console.error("Error loading auto lap settings:", err);
+  }
+}
+
+// Go back to the server's settings, so the page doesn't show a change that wasn't saved
+function revertAutoLap() {
+  autoLapSaveFailed = true;
+  showAutoLap(autoLapSaved);
+}
+
+// Send a change to the auto lap settings to the server, which sends the new settings on to every dashboard.
+// change only has what changed (see auto_lap_control in webserver.py), so it can't undo another dashboard's changes
+async function saveAutoLap(change) {
+  if (!autoLapAuthed) return;
+  try {
+    const response = await fetch("/autolap", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(change),
+    });
+    if (response.status === 401) {
+      showControls(false);
+      return;
+    }
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      revertAutoLap();
+      alert(data.error ?? "Couldn't save the auto lap settings");
+    }
+  } catch (err) {
+    console.error("Error saving auto lap settings:", err);
+    revertAutoLap();
+    alert("Unable to reach the server");
+  }
+}
+
 // The auto lap settings can only be changed on an authenticated page
 function updateAutoLapControls(authed) {
   autoLapAuthed = authed;
@@ -187,14 +376,19 @@ document.addEventListener("DOMContentLoaded", () => {
 
   document.querySelectorAll("[data-auto-lap]").forEach((toggle) => {
     toggle.addEventListener("change", () => {
-      setAutoLap(toggle.dataset.autoLap, toggle.checked);
-      saveAutoLap();
+      const carId = toggle.dataset.autoLap;
+      const hadLine = carState(carId).autoLap.line != null;
+      setAutoLap(carId, toggle.checked);
+      // Drawing the map places a car's first line, which already saved that it's enabled
+      const placedLine = !hadLine && carState(carId).autoLap.line != null;
+      if (!placedLine) saveAutoLap({ cars: { [carId]: { enabled: toggle.checked } } });
     });
   });
   document.querySelectorAll("[data-auto-lap-sync]").forEach((checkbox) => {
     checkbox.addEventListener("change", () => {
-      setAutoLapSync(checkbox.checked, checkbox.dataset.autoLapSync);
-      saveAutoLap();
+      setAutoLapSync(checkbox.checked);
+      // The other cars take the line of the car whose checkbox this is
+      saveAutoLap({ sync: checkbox.checked, syncFrom: checkbox.dataset.autoLapSync });
     });
   });
   Object.keys(cars).forEach(setupAutoLapDragging);

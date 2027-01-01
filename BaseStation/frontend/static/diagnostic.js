@@ -293,7 +293,7 @@ function fieldStatus(car, field, recent) {
   if (!(field.name in car.lastPacket)) return ["red", "Not in the latest packet"];
   const valid = recent.filter(([, ok]) => ok).length;
   if (!isValidValue(field.value)) {
-    if (!valid) return ["red", `Missing (null) in every packet for the last ${FIELD_HISTORY_SECONDS} s`];
+    if (!valid) return ["red", `Missing (null) in every packet for the last ${RECENT_SECONDS} s`];
     return ["amber", "Missing (null) in the latest packet"];
   }
   const warning = field.check?.(field.value);
@@ -305,7 +305,7 @@ function fieldStatus(car, field, recent) {
 function renderFields(carId) {
   const car = diagCar(carId);
   const now = Date.now();
-  const since = now - FIELD_HISTORY_SECONDS * 1000;
+  const since = now - RECENT_SECONDS * 1000;
 
   for (const field of car.fields.values()) {
     while (field.history.length && field.history[0][0] < since) field.history.shift();
@@ -346,7 +346,7 @@ function addFieldRow(carId, field) {
   body.append(row);
 }
 
-// A small line of the field's values over the last FIELD_HISTORY_SECONDS
+// A small line of the field's values over the last RECENT_SECONDS
 function sparkline(values, since, now) {
   if (values.length < 2) return "";
   let min = Infinity;
@@ -509,7 +509,6 @@ function renderHealth() {
   else if (db && !db.exists) setHealth("databaseHealth", "Missing", "red", db.error);
   else if (db?.error) setHealth("databaseHealth", "Error", "red", db.error);
   else if (db) setHealth("databaseHealth", "OK", "green", `${formatBytes(db.size)} on disk`);
-  if (health) setText("dbRecentSeconds", health.dbRecentSeconds);
 
   for (const carId of CAR_IDS) renderDbCar(carId, db?.cars?.[carId]);
 }
@@ -518,7 +517,7 @@ function renderHealth() {
 // page got in car time, so it works even if the car's clock is off
 function renderDbCar(carId, dbCar) {
   const car = diagCar(carId);
-  const pageRecent = recentCounts(car, FIELD_HISTORY_SECONDS).all;
+  const pageRecent = recentCounts(car, RECENT_SECONDS).all;
   setText(carId + "pageRecent", car.total ? pageRecent : "—");
   if (!dbCar) return;
 

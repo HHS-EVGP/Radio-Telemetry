@@ -18,11 +18,12 @@
   </script>
 
   <link href="{{ url_for('static', filename='style.css') }}" rel="stylesheet">
-  <!-- Settings shared with the Python code (BaseStation/common.py, and the battery warning in telemetry.py) -->
+  <!-- Settings shared with the Python code (PAGE_SETTINGS in BaseStation/common.py) -->
   <script>
     const CAR_IDS = {{ cars | list | tojson }};
-    const VOC_WARNING = {{ voc_warning | tojson }};
-    const R_WARNING = {{ r_warning | tojson }};
+    {% for name, value in settings.items() %}
+    const {{ name }} = {{ value | tojson }};
+    {% endfor %}
   </script>
   <!--Each javascript file is executed in order, so later files can use objects from earlier ones.
       config.js and page.js (the top bar, race control, and server events) are on every page-->

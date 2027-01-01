@@ -7,7 +7,7 @@ import math
 import os
 import redis
 
-from BaseStation.common import BASE_DIR, CARS, REDIS_URL, RECEIVER_STATUS_KEY
+from BaseStation.common import BASE_DIR, CARS, REDIS_URL, RECEIVER_STATUS_KEY, SSE_CHANNEL
 
 redis_client = redis.Redis.from_url(REDIS_URL)
 
@@ -71,7 +71,7 @@ def receiver_status():
 # The server marks a lap whenever a car crosses its auto lap line, so laps are counted even
 # with no dashboard open. The auto lap settings are set from the dashboard:
 # {
-#   "sync": True if every car's line is kept at the same spot (only used by the dashboard),
+#   "sync": True if every car's line is kept at the same spot (sync_lines),
 #   "cars": {car_id: {
 #       "enabled": True if the car is auto lapped,
 #       "line": [[x, y], [x, y]] GPS meters of the line's ends, or None,
@@ -164,7 +164,7 @@ def load_auto_lap():
 
 
 def publish_auto_lap(settings):
-    redis_client.publish("sse", json.dumps({"type": "autoLap", "data": settings}))
+    redis_client.publish(SSE_CHANNEL, json.dumps({"type": "autoLap", "data": settings}))
 
 
 ## Race status ##
@@ -191,6 +191,22 @@ def race_elapsed(state, now):
 def current_line_race(state):
     # The race a line placed or moved now belongs to. A line placed while no race is running is for the next race
     return state["started_at"] if race_active(state) else None
+
+
+def set_line(car, line, state):
+    # Give a car's auto lap settings a line (or None). An unchanged line still belongs to the same race
+    if line != car["line"]:
+        car.update(line=line, lineRace=current_line_race(state) if line else None)
+
+
+def sync_lines(settings, preferred):
+    # Copy one car's line to every other car. It's the first of the preferred car ids that has a line, or any car that does
+    cars = settings["cars"]
+    source = next((cars[car_id] for car_id in [*preferred, *cars] if cars[car_id]["line"]), None)
+    if source is None:
+        return
+    for car in cars.values():
+        car.update(line=source["line"], lineRace=source["lineRace"])
 
 
 def claim_auto_lap_lines(state, settings):

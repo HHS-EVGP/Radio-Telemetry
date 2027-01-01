@@ -5,7 +5,6 @@
 {% block subtitle %}Diagnostics{% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='strategy.js') }}"></script>
 <script src="{{ url_for('static', filename='diagnostic.js') }}"></script>
 {% endblock %}
 
@@ -97,13 +96,13 @@
             <th>Unit</th>
             <th class="text-right" title="Share of recent packets with a value (not null)">Valid</th>
             <th class="text-right" title="Time since the value last changed">Changed</th>
-            <th class="max-sm:hidden">Last <span data-config="fieldHistorySeconds">60</span> s</th>
+            <th class="max-sm:hidden">Last <span data-config="recentSeconds">60</span> s</th>
           </tr>
         </thead>
         <tbody id="{{ car_id }}fields"></tbody>
       </table>
     </div>
-    <p class="mt-3 text-xs text-muted">Hover a status dot to see why it's that color. Valid is the share of packets in the last <span data-config="fieldHistorySeconds">60</span> seconds that had a value.</p>
+    <p class="mt-3 text-xs text-muted">Hover a status dot to see why it's that color. Valid is the share of packets in the last <span data-config="recentSeconds">60</span> seconds that had a value.</p>
   </section>
 </div>
 {% endmacro %}
@@ -129,8 +128,8 @@
             <th class="text-right">Rows saved</th>
             <th class="text-right" title="Car time of the newest row in the database">Newest row</th>
             <th class="text-right" title="Behind the newest packet this page got, in car time">Behind live</th>
-            <th class="text-right">Rows, last <span id="dbRecentSeconds">60</span> s</th>
-            <th class="text-right">Packets here, last <span data-config="fieldHistorySeconds">60</span> s</th>
+            <th class="text-right">Rows, last <span data-config="recentSeconds">60</span> s</th>
+            <th class="text-right">Packets here, last <span data-config="recentSeconds">60</span> s</th>
           </tr>
         </thead>
         <tbody>

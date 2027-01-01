@@ -5,28 +5,21 @@ import json
 import time
 from datetime import datetime
 
-from BaseStation.common import CARS
+from BaseStation.common import CARS, SSE_CHANNEL
 from BaseStation.frontend.database import lap_metrics, sync_db_laps
-from BaseStation.frontend.state import (STATE_LOCK, claim_auto_lap_lines, load_data, publish_auto_lap, race_active,
-                                        race_elapsed, race_status, receiver_status, redis_client, save_data,
-                                        server_error)
-from BaseStation.frontend.telemetry import battery, car_timestamp
+from BaseStation.frontend.state import (STATE_LOCK, claim_auto_lap_lines, finite_number, load_data, publish_auto_lap,
+                                        race_active, race_elapsed, race_status, receiver_status, redis_client,
+                                        save_data, server_error)
+from BaseStation.frontend.strategy import race_strategy
+from BaseStation.frontend.telemetry import battery_status, car_timestamp, latest_packets
 
 LAP_DEBOUNCE = 5  # Seconds after a lap+ that another lap+ is rejected (both workers auto lapping the same crossing)
 
 
 ## Timing events ##
-def format_time(seconds):
-    if seconds is None:
-        return None
-    tenths = int(seconds * 10)
-    minutes, tenths = divmod(tenths, 600)
-    return f"{minutes}:{tenths // 10:02d}.{tenths % 10}"
-
-
 def car_timing(car_state, elapsed):
     if car_state is None:
-        return {"laps": None, "lapTime": None, "lastLapTime": None, "fastestLapTime": None,
+        return {"laps": None, "lapSeconds": None, "lastLapSeconds": None, "fastestLapSeconds": None,
                 "startTs": None, "lapStartTs": None}
 
     # Race time at the end of each completed lap. Each lap time is the
@@ -37,35 +30,52 @@ def car_timing(car_state, elapsed):
 
     return {
         "laps": len(lap_marks),
-        "lapTime": format_time(elapsed - last_mark),
-        "lastLapTime": format_time(lap_times[-1]) if lap_times else None,
-        "fastestLapTime": format_time(min(lap_times)) if lap_times else None,
+        "lapSeconds": elapsed - last_mark,
+        "lastLapSeconds": lap_times[-1] if lap_times else None,
+        "fastestLapSeconds": min(lap_times) if lap_times else None,
         # Car timestamps where the race and the lap in progress started, for the dashboard's map
         "startTs": car_state["start_ts"],
         "lapStartTs": car_state["laps"][-1]["car_ts"] if car_state["laps"] else car_state["start_ts"],
     }
 
 
+def car_strategy(state, car_id, metrics):
+    # The car's strategy numbers (race_strategy), or None with no race running or no packet from the car during it.
+    # metrics is from lap_metrics
+    latest = latest_packets.get(car_id)
+    if not race_active(state) or latest is None or latest["raceStartedAt"] != state["started_at"]:
+        return None
+    return race_strategy(latest["raceSeconds"], latest.get("wattHrs"), finite_number(latest["packet"].get("ampHrs")),
+                         metrics["lastLap"], metrics["lapMiles"])
+
+
+def car_event(state, car_id, elapsed):
+    # One car's part of a timing event
+    metrics = lap_metrics(state, car_id)
+    return {
+        **car_timing(state["cars"].get(car_id) if state else None, elapsed),
+        "lastLapVoltage": metrics["lastLap"]["avgVoltage"] if metrics["lastLap"] else None,
+        "strategy": car_strategy(state, car_id, metrics),
+        "battery": battery_status(car_id),
+    }
+
+
 def build_timing(state):
     elapsed = race_elapsed(state, time.time()) if state else None
-    cars = state["cars"] if state else {}
 
     return {
         "sysTime": datetime.now().strftime("%H:%M:%S"),
         "receiver": receiver_status(),
         "serverError": server_error(),
         "status": race_status(state),
-        "raceTime": format_time(elapsed),
-        "raceSeconds": elapsed,  # Unformatted race time, used by the dashboard's pace metrics
+        "raceSeconds": elapsed,
         "raceStartedAt": state["started_at"] if state else None,  # Identifies the race
-        "cars": {car_id: {**car_timing(cars.get(car_id), elapsed), **lap_metrics(state, car_id),
-                          "battery": dict(battery[car_id])}
-                 for car_id in CARS},
+        "cars": {car_id: car_event(state, car_id, elapsed) for car_id in CARS},
     }
 
 
 def publish_timing(state):
-    redis_client.publish("sse", json.dumps({
+    redis_client.publish(SSE_CHANNEL, json.dumps({
         "type": "timing",
         "data": build_timing(state)
     }))

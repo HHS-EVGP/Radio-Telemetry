@@ -130,7 +130,7 @@ function mergeAccelPoints(carId, points) {
 }
 
 function trimAccelPoints(car) {
-  const since = car.accel.at(-1)?.[0] - ACCEL_HISTORY_SECONDS;
+  const since = car.accel.at(-1)?.[0] - ACCEL_SECONDS;
   while (car.accel[0]?.[0] < since) car.accel.shift();
 }
 
@@ -168,7 +168,7 @@ function drawAccelChart(carId) {
   const min = Math.floor(Math.min(-5, ...values) / 5) * 5;
   const max = Math.ceil(Math.max(15, ...values) / 5) * 5;
   const newest = points.at(-1)?.[0] ?? 0;
-  const x = (timestamp) => width - right - (newest - timestamp) / ACCEL_HISTORY_SECONDS * (width - left - right);
+  const x = (timestamp) => width - right - (newest - timestamp) / ACCEL_SECONDS * (width - left - right);
   const y = (value) => top + (max - value) / (max - min) * (height - top - bottom);
 
   let out = "";
@@ -178,7 +178,7 @@ function drawAccelChart(carId) {
     out += `<line x1="${left}" x2="${width - right}" y1="${y(value)}" y2="${y(value)}" ${zero} />`;
     out += `<text x="${left - 5}" y="${y(value)}" text-anchor="end" dominant-baseline="middle" fill="currentColor" font-size="10">${value}</text>`;
   }
-  for (const [ago, anchor] of [[ACCEL_HISTORY_SECONDS, "start"], [ACCEL_HISTORY_SECONDS / 2, "middle"], [0, "end"]]) {
+  for (const [ago, anchor] of [[ACCEL_SECONDS, "start"], [ACCEL_SECONDS / 2, "middle"], [0, "end"]]) {
     out += `<text x="${x(newest - ago)}" y="${height - 5}" text-anchor="${anchor}" fill="currentColor" font-size="10">${ago ? `-${formatClock(ago)}` : "latest"}</text>`;
   }
 
@@ -216,6 +216,52 @@ function buildCurrentLegends() {
   document.querySelectorAll(".current-legend-zero").forEach((label) => {
     label.style.left = -MAP_CURRENT_MIN / range * 100 + "%";
   });
+}
+
+// Add GPS points the page missed (from the server's /api/track). Points already on the page
+// are kept, so the map tooltip can keep its point. Points are [x, y, current, speed, timestamp]
+function mergeMapPoints(carId, points) {
+  const car = carState(carId);
+  const byTime = new Map(car.points.map((point) => [point[4], point]));
+  for (const point of points) {
+    if (!byTime.has(point[4])) byTime.set(point[4], point);
+  }
+  car.points = [...byTime.values()].sort((a, b) => a[4] - b[4]).slice(-MAP_POINTS);
+}
+
+// Add one point where it belongs in time (late packets fill in earlier times), unless it's already there
+function addMapPoint(car, point) {
+  const points = car.points;
+  let index = points.length;
+  while (index > 0 && points[index - 1][4] > point[4]) index--;
+  if (index > 0 && points[index - 1][4] === point[4]) return;
+  points.splice(index, 0, point);
+  if (points.length > MAP_POINTS) points.shift();
+}
+
+// The points from a car timestamp on (points are in time order)
+function pointsSince(points, timestamp) {
+  let low = 0;
+  let high = points.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (points[mid][4] < timestamp) low = mid + 1;
+    else high = mid;
+  }
+  return points.slice(low);
+}
+
+// Add a packet's GPS position to the map (late packets too, where they belong)
+function addPacketPoint(carId, data) {
+  // Map points match the server's (add_map_point in telemetry.py): missing current is 0 A,
+  // and a point needs a GPS fix and a timestamp
+  const x = toNum(data.gpsX);
+  const y = toNum(data.gpsY);
+  const timestamp = toNum(data.timestamp);
+  if (data.fix !== true || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(timestamp)) return;
+  const current = toNum(data.current);
+  const speed = toNum(data.speed);
+  addMapPoint(carState(carId), [x, y, Number.isFinite(current) ? current : 0, Number.isFinite(speed) ? speed : null, timestamp]);
 }
 
 // The lap in progress during a race, otherwise the recent trail
@@ -309,7 +355,7 @@ function drawMap(carId) {
   if (car.autoLap.enabled && !car.autoLap.line && !autoLapSaveFailed) {
     car.autoLap.line = defaultAutoLapLine(car.mapView);
     if (autoLapSync) syncAutoLapLines(carId);
-    saveAutoLap();
+    saveAutoLap({ cars: { [carId]: { enabled: true, line: car.autoLap.line } } });
   }
 
   ctx.lineCap = "round";
@@ -525,7 +571,7 @@ function setupAutoLapDragging(carId) {
     if (!car.mapDrag) return;
     car.mapDrag = null;
     canvas.style.cursor = "";
-    saveAutoLap();
+    saveAutoLap({ cars: { [carId]: { line: car.autoLap.line } } });
     drawMap(carId);
   };
   canvas.addEventListener("pointerup", endDrag);
@@ -597,7 +643,6 @@ function setupMapHover(carId) {
 function setAutoLap(carId, enabled) {
   const car = carState(carId);
   car.autoLap.enabled = enabled;
-  if (enabled && autoLapSync) syncAutoLapLines(carId);
   document.querySelectorAll(`[data-auto-lap="${carId}"]`).forEach((toggle) => { toggle.checked = enabled; });
   document.querySelectorAll(`[data-lap-button="${carId}"]`).forEach((button) => { button.disabled = enabled; });
   const lapControls = document.getElementById(carId + "lapControls");
@@ -608,11 +653,10 @@ function setAutoLap(carId, enabled) {
   drawMap(carId);
 }
 
-// Turn line syncing on or off. carId is the car whose line the others jump to
-function setAutoLapSync(sync, carId) {
+// Show line syncing as on or off
+function setAutoLapSync(sync) {
   autoLapSync = sync;
   document.querySelectorAll("[data-auto-lap-sync]").forEach((checkbox) => { checkbox.checked = sync; });
-  if (sync && carId) syncAutoLapLines(carId);
   drawAllMaps();
 }
 

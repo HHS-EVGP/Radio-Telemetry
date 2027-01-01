@@ -3,6 +3,7 @@
 #   state.py      the saved race state and auto lap settings, and the errors shared through Redis
 #   database.py   everything read from and written to the SQLite database
 #   telemetry.py  the cars' newest packets, battery estimates, map points, and acceleration
+#   strategy.py   energy projections, and the target speed that fits the energy budget
 #   race.py       race control and the timing events
 #   autolap.py    marking laps when a car crosses its line
 # Each file only imports from the ones above it in this list
@@ -10,7 +11,6 @@
 import bisect
 import hmac
 import json
-import math
 import os
 import secrets
 import sqlite3
@@ -21,17 +21,17 @@ import uuid
 from flask import Flask, render_template, jsonify, request
 from flask_sse import sse
 
-from BaseStation.common import BASE_DIR, CARS, REDIS_URL
+from BaseStation.common import BASE_DIR, CARS, PAGE_SETTINGS, REDIS_URL, SSE_CHANNEL
 from BaseStation.frontend.autolap import check_auto_lap
-from BaseStation.frontend.database import (DB_RECENT_SECONDS, add_lap_energy, database_health, race_laps,
-                                           read_lap_points)
+from BaseStation.frontend.database import add_lap_energy, database_health, race_laps, read_lap_points
 from BaseStation.frontend.race import RACE_ACTIONS, add_lap, build_timing, change_state, publish_timing, remove_lap
-from BaseStation.frontend.state import (STATE_LOCK, current_line_race, load_auto_lap, load_data, load_state,
-                                        publish_auto_lap, race_status, receiver_status, redis_client, save_data,
-                                        server_error, set_server_error, valid_line)
-from BaseStation.frontend.telemetry import (R_WARNING, VOC_WARNING, accel_points, add_accel_point, add_map_point,
-                                            load_latest_packet, map_points, record_battery, record_latest,
-                                            save_latest_packet, seed_from_database, seed_latest_packets)
+from BaseStation.frontend.state import (STATE_LOCK, load_auto_lap, load_data, load_state, publish_auto_lap,
+                                        race_status, receiver_status, redis_client, save_data, server_error, set_line,
+                                        set_server_error, sync_lines, valid_line)
+from BaseStation.frontend.strategy import lap_budget
+from BaseStation.frontend.telemetry import (accel_points, add_accel_point, add_map_point, load_latest_packet,
+                                            map_points, record_battery, record_latest, save_latest_packet,
+                                            seed_from_database, seed_latest_packets)
 
 app = Flask(__name__)
 
@@ -153,12 +153,7 @@ def lap_control(car_id, delta):
         return respond(lambda state, now: remove_lap(state, now, car_id))
     if delta != "plus":
         return jsonify({"error": "Invalid lap action"}), 404
-
-    # Auto lap sends the car timestamp of the crossing (?timestamp=), lap buttons don't
-    lap_ts = request.args.get("timestamp", type=float)
-    if lap_ts is not None and not math.isfinite(lap_ts):
-        lap_ts = None
-    return respond(lambda state, now: add_lap(state, now, car_id, lap_ts))
+    return respond(lambda state, now: add_lap(state, now, car_id))
 
 
 @app.route("/api/autolap")
@@ -168,7 +163,9 @@ def auto_lap_settings():
 
 @app.route("/autolap", methods=["POST"])
 def auto_lap_control():
-    # Change the auto lap settings. Only the fields sent are changed, and every dashboard gets the result through SSE
+    # Change the auto lap settings. Only the fields sent are changed, and every dashboard gets the result through SSE:
+    # {"sync", "syncFrom": car id whose line the others take, "cars": {car_id: {"enabled", "line"}}}
+    # While sync is on, a line sent for one car goes to all of them
     if not is_authed():
         return jsonify({"error": "Not authenticated"}), 401
     body = request.get_json(silent=True)
@@ -182,6 +179,7 @@ def auto_lap_control():
         if "sync" in body:
             settings["sync"] = body["sync"] is True
         body_cars = body.get("cars") if isinstance(body.get("cars"), dict) else {}
+        line_from = []  # Cars whose line the others take if sync is on
         for car_id, car in body_cars.items():
             if car_id not in CARS or not isinstance(car, dict):
                 continue
@@ -189,10 +187,12 @@ def auto_lap_control():
             if "enabled" in car:
                 saved["enabled"] = car["enabled"] is True
             if "line" in car:
-                line = valid_line(car["line"])
-                if line != saved["line"]:
-                    saved["line"] = line
-                    saved["lineRace"] = current_line_race(state) if line else None
+                set_line(saved, valid_line(car["line"]), state)
+                line_from.append(car_id)
+        if body.get("syncFrom") in list(CARS):
+            line_from.append(body["syncFrom"])
+        if settings["sync"]:
+            sync_lines(settings, line_from)
         try:
             save_data(data)
         except OSError as e:
@@ -206,7 +206,7 @@ def auto_lap_control():
 @app.route("/api/laps/<car_id>")
 def lap_list(car_id):
     # The race's laps with how many points each has (so the laps page can tell which laps changed),
-    # and their energy and distance (lap_energy)
+    # their energy and distance (lap_energy), and how that compares to the budget (lap_budget)
     if car_id not in CARS:
         return jsonify({"error": "Invalid car"}), 404
     state = load_state()
@@ -218,6 +218,8 @@ def lap_list(car_id):
         add_lap_energy(car_id, laps)
     except sqlite3.Error as e:
         return jsonify({"error": f"Can't read the database: {e}"}), 503
+    for lap in laps:
+        lap.update(lap_budget(lap))
 
     return jsonify({"status": race_status(state), "startedAt": state["started_at"], "laps": laps})
 
@@ -275,8 +277,7 @@ def latest_readings():
     for car_id in CARS:
         latest = load_latest_packet(car_id)
         if latest:
-            result[car_id] = {"packet": latest["packet"], "age": max(0.0, now - latest["heard"]),
-                              "raceStartedAt": latest["raceStartedAt"], "raceSeconds": latest["raceSeconds"]}
+            result[car_id] = {"packet": latest["packet"], "age": max(0.0, now - latest["heard"])}
     return jsonify(result)
 
 
@@ -286,14 +287,13 @@ def diagnostic_data():
         "receiver": receiver_status(),
         "serverError": server_error(),
         "database": database_health(),
-        "dbRecentSeconds": DB_RECENT_SECONDS,
     })
 
 
 ## Pages ##
 def render_page(template):
     # Every page shares the top bar and settings in base.html
-    return render_template(template, cars=CARS, voc_warning=VOC_WARNING, r_warning=R_WARNING)
+    return render_template(template, cars=CARS, settings=PAGE_SETTINGS)
 
 
 @app.route("/")
@@ -356,7 +356,7 @@ def timing_loop():
             if pubsub is None:
                 seed_latest_packets()
                 pubsub = redis_client.pubsub(ignore_subscribe_messages=True)
-                pubsub.subscribe("sse")
+                pubsub.subscribe(SSE_CHANNEL)
 
             # Track telemetry from station.py until it's time for the next broadcast.
             # The race state and auto lap settings are reread each tick, so changes from any worker are picked up
