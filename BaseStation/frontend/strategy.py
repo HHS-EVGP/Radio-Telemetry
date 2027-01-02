@@ -3,6 +3,7 @@
 # The settings are in common.py. This only does math, so it doesn't import the other webserver files
 
 import math
+import statistics
 
 from BaseStation.common import BUDGET_AH, BUDGET_WH, RACE_SECONDS, WH_PER_MILE_INTERCEPT, WH_PER_MILE_SLOPE
 
@@ -53,6 +54,14 @@ def lap_rates(lap):
     return rates
 
 
+def typical_efficiency(laps):
+    # Median efficiency of the laps, so one unusual lap (a pit stop or traffic) doesn't move the target speed.
+    # 1 (the fit itself) if none of them have one
+    efficiencies = [lap_rates(lap)["efficiency"] for lap in laps]
+    efficiencies = [efficiency for efficiency in efficiencies if efficiency is not None]
+    return statistics.median(efficiencies) if efficiencies else 1
+
+
 def lap_budget(lap):
     # For a lap from race_laps with its energy (lap_energy): the energy the budget allowed for it, and its
     # power as a percent of what the historical data fit expects at its speed
@@ -64,22 +73,23 @@ def lap_budget(lap):
     }
 
 
-def race_strategy(race_seconds_elapsed, wh, amp_hrs, last_lap, lap_miles):
+def race_strategy(race_seconds_elapsed, wh, amp_hrs, last_lap, recent_laps, lap_miles):
     # The dashboard's strategy numbers for one car. race_seconds is when its newest packet arrived, so the time and
-    # the totals always match (they don't drift while the car is out of range). last_lap and lap_miles are from
-    # lap_metrics
+    # the totals always match (they don't drift while the car is out of range). last_lap, recent_laps, and
+    # lap_miles are from lap_metrics
     ready = race_seconds_elapsed >= MIN_PROJECTION_SECONDS
     # Linear projections to the end of the race
     projected_wh = wh / race_seconds_elapsed * RACE_SECONDS if ready and wh is not None else None
     projected_ah = amp_hrs / race_seconds_elapsed * RACE_SECONDS if ready and amp_hrs is not None else None
 
-    # The target uses the last lap's efficiency, so it's the speed that would have made that lap use the allowed power
+    # The target is the speed that would use the allowed power at the recent laps' typical efficiency
     rates = lap_rates(last_lap)
+    efficiency = typical_efficiency(recent_laps)
     allowed = allowed_power(wh, race_seconds_elapsed)
-    target = target_speed(allowed, rates["efficiency"] or 1)
+    target = target_speed(allowed, efficiency)
 
-    # Without the lap's distance, the fit gives the speed that goes with the lap's power
-    lap_speed = rates["speed"] if rates["speed"] is not None else target_speed(rates["power"])
+    # Without the lap's distance, the scaled fit gives the speed that goes with the lap's power
+    lap_speed = rates["speed"] if rates["speed"] is not None else target_speed(rates["power"], efficiency)
 
     return {
         "projectedWh": projected_wh,

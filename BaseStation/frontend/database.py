@@ -10,6 +10,7 @@ from BaseStation.common import CARS, DB_PATH, RECENT_SECONDS
 from BaseStation.frontend.state import finite_number, race_elapsed, set_server_error
 
 LAP_LENGTH_LAPS = 5  # Recent complete laps used to measure the lap length for the dashboard's target lap time
+EFFICIENCY_LAPS = 8  # Recent complete laps whose median efficiency sets the coefficient for the wh/mi equation
 LAP_METRICS_REFRESH = 2  # Seconds the dashboard's lap metrics are reused before reading the database again (late packets can fill laps in)
 BATTERY_SEED_ROWS = 5000  # Newest database rows searched for the last battery estimates when a worker starts
 
@@ -161,12 +162,13 @@ def lap_energy(con, car_id, lap):
 
 def lap_metrics(state, car_id):
     # The dashboard's pace numbers from the race's latest complete laps in the database:
-    # the last lap ({seconds, wh, miles, avgVoltage}, or None) and the typical lap length in miles (the median)
-    metrics = {"lastLap": None, "lapMiles": None}
+    # the last lap ({seconds, wh, miles, avgVoltage}, or None), the last EFFICIENCY_LAPS laps in the same format,
+    # and the typical lap length in miles (the median)
+    metrics = {"lastLap": None, "recentLaps": [], "lapMiles": None}
     if state is None or car_id not in state["cars"]:
         return metrics
 
-    complete = [lap for lap in race_laps(state, car_id) if lap["complete"]][-LAP_LENGTH_LAPS:]
+    complete = [lap for lap in race_laps(state, car_id) if lap["complete"]][-max(LAP_LENGTH_LAPS, EFFICIENCY_LAPS):]
     key = (state["started_at"], tuple((lap["startTs"], lap["endTs"]) for lap in complete))
     now = time.time()
     cached = lap_metrics_cache.get(car_id)
@@ -185,11 +187,12 @@ def lap_metrics(state, car_id):
             set_server_error(f"Can't read lap energy for {CARS[car_id]['name']} from the database: {e}")
             return metrics
 
-        last = energies[-1]
-        if last["wh"] is not None or last["avgVoltage"] is not None:
-            metrics["lastLap"] = {"seconds": complete[-1]["seconds"], "wh": last["wh"], "miles": last["miles"],
-                                  "avgVoltage": last["avgVoltage"]}
-        miles = sorted(energy["miles"] for energy in energies if energy["miles"] is not None and energy["miles"] > 0)
+        laps = [{"seconds": lap["seconds"], "wh": energy["wh"], "miles": energy["miles"],
+                 "avgVoltage": energy["avgVoltage"]} for lap, energy in zip(complete, energies)]
+        metrics["recentLaps"] = laps[-EFFICIENCY_LAPS:]
+        if laps[-1]["wh"] is not None or laps[-1]["avgVoltage"] is not None:
+            metrics["lastLap"] = laps[-1]
+        miles = sorted(lap["miles"] for lap in laps[-LAP_LENGTH_LAPS:] if lap["miles"] is not None and lap["miles"] > 0)
         if miles:
             metrics["lapMiles"] = miles[len(miles) // 2]
 

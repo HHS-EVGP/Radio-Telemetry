@@ -46,7 +46,7 @@ def car_strategy(state, car_id, metrics):
     if not race_active(state) or latest is None or latest["raceStartedAt"] != state["started_at"]:
         return None
     return race_strategy(latest["raceSeconds"], latest.get("wattHrs"), finite_number(latest["packet"].get("ampHrs")),
-                         metrics["lastLap"], metrics["lapMiles"])
+                         metrics["lastLap"], metrics["recentLaps"], metrics["lapMiles"])
 
 
 def car_event(state, car_id, elapsed):
